@@ -9,6 +9,7 @@ import {
 	Plugin,
 	PluginSettingTab,
 	Setting,
+	SettingDefinitionItem,
 	TFile,
 } from "obsidian";
 import { BooxSyncSettings, DEFAULT_SETTINGS } from "./settings";
@@ -104,12 +105,12 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 	}
 
 	/** Route a raw file (from the external watcher) by type. */
-	private async importBuffer(filePath: string, content: Buffer): Promise<void> {
+	private async importBuffer(filePath: string, content: Uint8Array): Promise<void> {
 		const name = filePath.split("/").pop() ?? filePath;
 		if (name.toLowerCase().endsWith(".pdf")) {
 			await importBooxPdfWithNotice(this.app, this.settings, new Uint8Array(content), name, this.persistHashes, this.manifest.dir);
 		} else {
-			await importRawWithNotice(this.app, this.settings, content.toString("utf8"), name, this.persistHashes);
+			await importRawWithNotice(this.app, this.settings, new TextDecoder().decode(content), name, this.persistHashes);
 		}
 	}
 
@@ -156,7 +157,8 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 	}
 
 	async loadSettings(): Promise<void> {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		const saved = (await this.loadData()) as Partial<BooxSyncSettings> | null;
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
 		setLanguage(this.settings.language);
 	}
 
@@ -170,351 +172,234 @@ class BooxSyncSettingTab extends PluginSettingTab {
 		super(app, plugin);
 	}
 
-	display(): void {
-		const { containerEl } = this;
+	/**
+	 * Declarative settings (Obsidian 1.13+). Returning a non-empty array makes the
+	 * host render the tab and index every row for settings search; display() is not
+	 * called. Custom chrome (branding, password masking, the live Apple-Vision
+	 * status, the support link) rides in via `render` rows.
+	 */
+	getSettingDefinitions(): SettingDefinitionItem[] {
 		const s = this.plugin.settings;
-		const save = () => this.plugin.saveSettings();
-		containerEl.empty();
+		const whenProvider = (p: BooxSyncSettings["transcriptionProvider"]) => () =>
+			s.transcriptionProvider === p;
 
-		// Branding header — logo + name, version badge on the right.
-		const header = containerEl.createDiv({ cls: "booxidian-header" });
-		const logo = header.createEl("img", { cls: "booxidian-logo" });
-		logo.src = LOGO_DATA_URI;
-		logo.setAttribute("alt", "Booxidian");
-		const titleBox = header.createDiv();
-		titleBox.createDiv({ text: "Booxidian", cls: "booxidian-brand" });
-		titleBox.createDiv({ text: "Onyx Boox → Obsidian", cls: "booxidian-sub" });
-		header.createDiv({ text: `v${this.plugin.manifest.version}`, cls: "booxidian-version" });
-
-		new Setting(containerEl)
-			.setName(t("set.language.name"))
-			.setDesc(t("set.language.desc"))
-			.addDropdown((d) =>
-				d
-					.addOption("auto", t("set.language.auto"))
-					.addOption("de", "Deutsch")
-					.addOption("en", "English")
-					.setValue(s.language)
-					.onChange(async (value) => {
-						s.language = value as "auto" | "en" | "de";
-						await save();
-						setLanguage(s.language);
-						this.display();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.watchFolder.name"))
-			.setDesc(t("set.watchFolder.desc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("/Users/you/BooxDrop")
-					.setValue(s.watchFolderPath)
-					.onChange(async (value) => {
-						s.watchFolderPath = value.trim();
-						await save();
-						this.plugin.startWatcher();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.vaultSubfolder.name"))
-			.setDesc(t("set.vaultSubfolder.desc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("Inbox/Boox")
-					.setValue(s.watchVaultSubfolder)
-					.onChange(async (value) => {
-						s.watchVaultSubfolder = value.trim();
-						await save();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.autoImport.name"))
-			.setDesc(t("set.autoImport.desc"))
-			.addToggle((tog) =>
-				tog.setValue(s.autoImport).onChange(async (value) => {
-					s.autoImport = value;
-					await save();
-				})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.pollInterval.name"))
-			.setDesc(t("set.pollInterval.desc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("60")
-					.setValue(String(s.pollIntervalSeconds))
-					.onChange(async (value) => {
-						const n = parseInt(value.trim(), 10);
-						s.pollIntervalSeconds = Number.isFinite(n) && n >= 0 ? n : 0;
-						await save();
-						this.plugin.startWatcher();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.importFolder.name"))
-			.setDesc(t("set.importFolder.desc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("Boox")
-					.setValue(s.importFolder)
-					.onChange(async (value) => {
-						s.importFolder = value.trim() || "Boox";
-						await save();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.pdfFolder.name"))
-			.setDesc(t("set.pdfFolder.desc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("Anhänge/Boox")
-					.setValue(s.pdfAttachmentFolder)
-					.onChange(async (value) => {
-						s.pdfAttachmentFolder = value.trim() || "Anhänge/Boox";
-						await save();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.plainText.name"))
-			.setDesc(t("set.plainText.desc"))
-			.addToggle((tog) =>
-				tog.setValue(s.importPlainTextNotes).onChange(async (value) => {
-					s.importPlainTextNotes = value;
-					await save();
-				})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.oneNote.name"))
-			.setDesc(t("set.oneNote.desc"))
-			.addToggle((tog) =>
-				tog.setValue(s.oneNotePerBook).onChange(async (value) => {
-					s.oneNotePerBook = value;
-					await save();
-				})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.skipImported.name"))
-			.setDesc(t("set.skipImported.desc"))
-			.addToggle((tog) =>
-				tog.setValue(s.skipAlreadyImported).onChange(async (value) => {
-					s.skipAlreadyImported = value;
-					await save();
-				})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.template.name"))
-			.setDesc(t("set.template.desc"))
-			.addTextArea((ta) => {
-				ta.setValue(s.highlightTemplate).onChange(async (value) => {
-					s.highlightTemplate = value;
-					await save();
-				});
-				ta.inputEl.rows = 6;
-				ta.inputEl.addClass("booxidian-template-input");
-			});
-
-		new Setting(containerEl).setName(t("set.section.handwriting")).setHeading();
-
-		new Setting(containerEl)
-			.setName(t("set.transcribe.name"))
-			.setDesc(t("set.transcribe.desc"))
-			.addToggle((tog) =>
-				tog.setValue(s.transcribeHandwriting).onChange(async (value) => {
-					s.transcribeHandwriting = value;
-					await save();
-					this.display();
-				})
-			);
-
-		new Setting(containerEl)
-			.setName(t("set.provider.name"))
-			.setDesc(t("set.provider.desc"))
-			.addDropdown((d) => {
-				d.addOption("anthropic", t("set.provider.anthropic"))
-					.addOption("openai", t("set.provider.openai"))
-					.addOption("local", t("set.provider.local"));
-				// Apple Vision only when the PDF2MACMD plugin is present (macOS). Keep the
-				// option visible if it was previously selected, so the choice isn't silently
-				// lost when that plugin is temporarily disabled.
-				if (pdf2macmdApi(this.app) || s.transcriptionProvider === "apple-vision") {
-					d.addOption("apple-vision", t("set.provider.appleVision"));
-				}
-				d.setValue(s.transcriptionProvider).onChange(async (value) => {
-					s.transcriptionProvider = value as BooxSyncSettings["transcriptionProvider"];
-					await save();
-					this.display();
-				});
-			});
-
-		if (s.transcriptionProvider === "anthropic") {
-			new Setting(containerEl)
-				.setName(t("set.apiKey.name"))
-				.setDesc(t("set.apiKey.desc"))
-				.addText((text) => {
-					text
-						.setPlaceholder("sk-ant-...")
-						.setValue(s.anthropicApiKey)
-						.onChange(async (value) => {
-							s.anthropicApiKey = value.trim();
-							await save();
-						});
-					text.inputEl.type = "password";
-				});
-
-			new Setting(containerEl)
-				.setName(t("set.anthropicModel.name"))
-				.setDesc(t("set.anthropicModel.desc"))
-				.addText((text) =>
-					text
-						.setPlaceholder("claude-opus-5")
-						.setValue(s.transcriptionModel)
-						.onChange(async (value) => {
-							s.transcriptionModel = value.trim() || "claude-opus-5";
-							await save();
-						})
-				);
-		} else if (s.transcriptionProvider === "apple-vision") {
-			// No key, no model, no URL — the engine is the PDF2MACMD plugin's Vision binary.
-			// Show a live availability status so the user knows whether it will actually run.
-			const status = new Setting(containerEl)
-				.setName(t("set.appleVision.name"))
-				.setDesc(t("set.appleVision.checking"));
-			void (async () => {
-				const api = pdf2macmdApi(this.app);
-				if (!api) {
-					status.setDesc(t("set.appleVision.missing"));
-					return;
-				}
-				try {
-					const ok = await api.isAvailable();
-					status.setDesc(ok ? t("set.appleVision.ready") : t("set.appleVision.noBinary"));
-				} catch {
-					status.setDesc(t("set.appleVision.noBinary"));
-				}
-			})();
-		} else if (s.transcriptionProvider === "openai") {
-			new Setting(containerEl)
-				.setName(t("set.openaiKey.name"))
-				.setDesc(t("set.openaiKey.desc"))
-				.addText((text) => {
-					text
-						.setPlaceholder("sk-...")
-						.setValue(s.openaiApiKey)
-						.onChange(async (value) => {
-							s.openaiApiKey = value.trim();
-							await save();
-						});
-					text.inputEl.type = "password";
-				});
-
-			new Setting(containerEl)
-				.setName(t("set.openaiModel.name"))
-				.setDesc(t("set.openaiModel.desc"))
-				.addText((text) =>
-					text
-						.setPlaceholder("gpt-4o")
-						.setValue(s.openaiModel)
-						.onChange(async (value) => {
-							s.openaiModel = value.trim() || "gpt-4o";
-							await save();
-						})
-				);
-
-			new Setting(containerEl)
-				.setName(t("set.openaiUrl.name"))
-				.setDesc(t("set.openaiUrl.desc"))
-				.addText((text) =>
-					text
-						.setPlaceholder("https://api.openai.com/v1")
-						.setValue(s.openaiBaseUrl)
-						.onChange(async (value) => {
-							s.openaiBaseUrl = value.trim();
-							await save();
-						})
-				);
-		} else {
-			new Setting(containerEl)
-				.setName(t("set.localUrl.name"))
-				.setDesc(t("set.localUrl.desc"))
-				.addText((text) =>
-					text
-						.setPlaceholder("http://localhost:1234/v1")
-						.setValue(s.localBaseUrl)
-						.onChange(async (value) => {
-							s.localBaseUrl = value.trim() || "http://localhost:1234/v1";
-							await save();
-						})
-				);
-
-			new Setting(containerEl)
-				.setName(t("set.localModel.name"))
-				.setDesc(t("set.localModel.desc"))
-				.addText((text) =>
-					text
-						.setPlaceholder("qwen2.5-vl-7b-instruct")
-						.setValue(s.localModel)
-						.onChange(async (value) => {
-							s.localModel = value.trim();
-							await save();
-						})
-				);
-
-			new Setting(containerEl)
-				.setName(t("set.localKey.name"))
-				.setDesc(t("set.localKey.desc"))
-				.addText((text) => {
-					text
-						.setPlaceholder("")
-						.setValue(s.localApiKey)
-						.onChange(async (value) => {
-							s.localApiKey = value.trim();
-							await save();
-						});
-					text.inputEl.type = "password";
-				});
+		const providerOptions: Record<string, string> = {
+			anthropic: t("set.provider.anthropic"),
+			openai: t("set.provider.openai"),
+			local: t("set.provider.local"),
+		};
+		// Apple Vision only when the PDF2MACMD plugin is present (macOS). Keep the option
+		// if it was previously selected, so the choice isn't silently lost when that
+		// plugin is temporarily disabled.
+		if (pdf2macmdApi(this.app) || s.transcriptionProvider === "apple-vision") {
+			providerOptions["apple-vision"] = t("set.provider.appleVision");
 		}
 
-		new Setting(containerEl)
-			.setName(t("set.txTimeout.name"))
-			.setDesc(t("set.txTimeout.desc"))
-			.addText((text) => {
-				text.inputEl.type = "number";
-				text.inputEl.min = "30";
-				text.inputEl.max = "1800";
-				text
-					.setPlaceholder("300")
-					.setValue(String(s.transcriptionTimeoutSec))
-					.onChange(async (value) => {
-						const n = Math.round(Number(value));
-						s.transcriptionTimeoutSec = Number.isFinite(n) ? Math.min(1800, Math.max(30, n)) : 300;
-						await save();
-					});
-			});
+		return [
+			{ name: "Booxidian", searchable: false, render: (setting) => this.renderHeader(setting) },
 
-		new Setting(containerEl)
-			.setName(t("set.reset.name"))
-			.setDesc(t("set.reset.desc", { count: s.processedHashes.length }))
-			.addButton((b) =>
-				b.setButtonText(t("set.reset.button")).onClick(async () => {
-					s.processedHashes = [];
-					await save();
-					new Notice(t("notice.historyCleared"));
-					this.display();
-				})
-			);
+			{ name: t("set.language.name"), desc: t("set.language.desc"),
+				control: { type: "dropdown", key: "language",
+					options: { auto: t("set.language.auto"), de: "Deutsch", en: "English" } } },
+			{ name: t("set.watchFolder.name"), desc: t("set.watchFolder.desc"),
+				control: { type: "text", key: "watchFolderPath", placeholder: "/Users/you/BooxDrop" } },
+			{ name: t("set.vaultSubfolder.name"), desc: t("set.vaultSubfolder.desc"),
+				control: { type: "text", key: "watchVaultSubfolder", placeholder: "Inbox/Boox" } },
+			{ name: t("set.autoImport.name"), desc: t("set.autoImport.desc"),
+				control: { type: "toggle", key: "autoImport" } },
+			{ name: t("set.pollInterval.name"), desc: t("set.pollInterval.desc"),
+				control: { type: "number", key: "pollIntervalSeconds", min: 0, placeholder: "60" } },
+			{ name: t("set.importFolder.name"), desc: t("set.importFolder.desc"),
+				control: { type: "text", key: "importFolder", placeholder: "Boox" } },
+			{ name: t("set.pdfFolder.name"), desc: t("set.pdfFolder.desc"),
+				control: { type: "text", key: "pdfAttachmentFolder", placeholder: "Anhänge/Boox" } },
+			{ name: t("set.plainText.name"), desc: t("set.plainText.desc"),
+				control: { type: "toggle", key: "importPlainTextNotes" } },
+			{ name: t("set.oneNote.name"), desc: t("set.oneNote.desc"),
+				control: { type: "toggle", key: "oneNotePerBook" } },
+			{ name: t("set.skipImported.name"), desc: t("set.skipImported.desc"),
+				control: { type: "toggle", key: "skipAlreadyImported" } },
+			{ name: t("set.template.name"), desc: t("set.template.desc"),
+				control: { type: "textarea", key: "highlightTemplate", rows: 6 } },
 
-		// Support button, at the very bottom of the settings screen.
-		const bmc = containerEl.createEl("a", {
+			{ name: t("set.section.handwriting"),
+				render: (setting) => { setting.setName(t("set.section.handwriting")).setHeading(); } },
+
+			{ name: t("set.transcribe.name"), desc: t("set.transcribe.desc"),
+				control: { type: "toggle", key: "transcribeHandwriting" } },
+			{ name: t("set.provider.name"), desc: t("set.provider.desc"),
+				control: { type: "dropdown", key: "transcriptionProvider", options: providerOptions } },
+
+			// Anthropic
+			{ name: t("set.apiKey.name"), desc: t("set.apiKey.desc"), visible: whenProvider("anthropic"),
+				render: (setting) => this.renderSecret(setting, "anthropicApiKey", "sk-ant-...") },
+			{ name: t("set.anthropicModel.name"), desc: t("set.anthropicModel.desc"), visible: whenProvider("anthropic"),
+				control: { type: "text", key: "transcriptionModel", placeholder: "claude-opus-5" } },
+
+			// Apple Vision — no key/model/URL; show a live availability status instead.
+			{ name: t("set.appleVision.name"), visible: whenProvider("apple-vision"),
+				render: (setting) => this.renderAppleVisionStatus(setting) },
+
+			// OpenAI-compatible cloud
+			{ name: t("set.openaiKey.name"), desc: t("set.openaiKey.desc"), visible: whenProvider("openai"),
+				render: (setting) => this.renderSecret(setting, "openaiApiKey", "sk-...") },
+			{ name: t("set.openaiModel.name"), desc: t("set.openaiModel.desc"), visible: whenProvider("openai"),
+				control: { type: "text", key: "openaiModel", placeholder: "gpt-4o" } },
+			{ name: t("set.openaiUrl.name"), desc: t("set.openaiUrl.desc"), visible: whenProvider("openai"),
+				control: { type: "text", key: "openaiBaseUrl", placeholder: "https://api.openai.com/v1" } },
+
+			// Local server
+			{ name: t("set.localUrl.name"), desc: t("set.localUrl.desc"), visible: whenProvider("local"),
+				control: { type: "text", key: "localBaseUrl", placeholder: "http://localhost:1234/v1" } },
+			{ name: t("set.localModel.name"), desc: t("set.localModel.desc"), visible: whenProvider("local"),
+				control: { type: "text", key: "localModel", placeholder: "qwen2.5-vl-7b-instruct" } },
+			{ name: t("set.localKey.name"), desc: t("set.localKey.desc"), visible: whenProvider("local"),
+				render: (setting) => this.renderSecret(setting, "localApiKey", "") },
+
+			{ name: t("set.txTimeout.name"), desc: t("set.txTimeout.desc"),
+				control: { type: "number", key: "transcriptionTimeoutSec", min: 30, max: 1800, placeholder: "300" } },
+
+			{ name: t("set.reset.name"), desc: t("set.reset.desc", { count: s.processedHashes.length }),
+				render: (setting) => this.renderReset(setting) },
+
+			{ name: "Buy me a coffee", searchable: false, render: (setting) => this.renderSupport(setting) },
+		];
+	}
+
+	/**
+	 * Persist a control's new value and run the side effect tied to that key
+	 * (relabel on language change, restart the watcher, re-render on provider
+	 * switch, clamp/normalize text and numeric inputs). Replaces the default
+	 * PluginSettingTab write, so it mutates and saves here too.
+	 */
+	async setControlValue(key: string, value: unknown): Promise<void> {
+		const s = this.plugin.settings;
+		switch (key) {
+			case "language":
+				s.language = value as BooxSyncSettings["language"];
+				await this.plugin.saveSettings();
+				setLanguage(s.language);
+				this.update();
+				return;
+			case "watchFolderPath":
+				s.watchFolderPath = String(value).trim();
+				await this.plugin.saveSettings();
+				this.plugin.startWatcher();
+				return;
+			case "pollIntervalSeconds": {
+				const n = Number(value);
+				s.pollIntervalSeconds = Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+				await this.plugin.saveSettings();
+				this.plugin.startWatcher();
+				return;
+			}
+			case "transcriptionProvider":
+				s.transcriptionProvider = value as BooxSyncSettings["transcriptionProvider"];
+				await this.plugin.saveSettings();
+				this.update();
+				return;
+			case "transcriptionTimeoutSec": {
+				const n = Math.round(Number(value));
+				s.transcriptionTimeoutSec = Number.isFinite(n) ? Math.min(1800, Math.max(30, n)) : 300;
+				await this.plugin.saveSettings();
+				return;
+			}
+			case "importFolder":
+				s.importFolder = String(value).trim() || "Boox";
+				await this.plugin.saveSettings();
+				return;
+			case "pdfAttachmentFolder":
+				s.pdfAttachmentFolder = String(value).trim() || "Anhänge/Boox";
+				await this.plugin.saveSettings();
+				return;
+			case "transcriptionModel":
+				s.transcriptionModel = String(value).trim() || "claude-opus-5";
+				await this.plugin.saveSettings();
+				return;
+			case "openaiModel":
+				s.openaiModel = String(value).trim() || "gpt-4o";
+				await this.plugin.saveSettings();
+				return;
+			case "localBaseUrl":
+				s.localBaseUrl = String(value).trim() || "http://localhost:1234/v1";
+				await this.plugin.saveSettings();
+				return;
+			case "watchVaultSubfolder":
+			case "anthropicApiKey":
+			case "openaiApiKey":
+			case "openaiBaseUrl":
+			case "localApiKey":
+			case "localModel":
+				(s as unknown as Record<string, unknown>)[key] = String(value).trim();
+				await this.plugin.saveSettings();
+				return;
+			default:
+				(s as unknown as Record<string, unknown>)[key] = value;
+				await this.plugin.saveSettings();
+		}
+	}
+
+	/** Branding header — logo + name, version badge on the right. */
+	private renderHeader(setting: Setting): void {
+		const el = setting.settingEl;
+		el.empty();
+		el.addClass("booxidian-header");
+		const logo = el.createEl("img", { cls: "booxidian-logo" });
+		logo.src = LOGO_DATA_URI;
+		logo.setAttribute("alt", "Booxidian");
+		const titleBox = el.createDiv();
+		titleBox.createDiv({ text: "Booxidian", cls: "booxidian-brand" });
+		titleBox.createDiv({ text: "Onyx Boox → Obsidian", cls: "booxidian-sub" });
+		el.createDiv({ text: `v${this.plugin.manifest.version}`, cls: "booxidian-version" });
+	}
+
+	/** A masked API-key field. Declarative text controls can't mask, so render it. */
+	private renderSecret(setting: Setting, key: "anthropicApiKey" | "openaiApiKey" | "localApiKey", placeholder: string): void {
+		setting.addText((text) => {
+			text
+				.setPlaceholder(placeholder)
+				.setValue(this.plugin.settings[key])
+				.onChange((value) => void this.setControlValue(key, value));
+			text.inputEl.type = "password";
+		});
+	}
+
+	/** Live availability of the on-device Apple Vision engine (PDF2MACMD plugin). */
+	private renderAppleVisionStatus(setting: Setting): void {
+		setting.setName(t("set.appleVision.name")).setDesc(t("set.appleVision.checking"));
+		void (async () => {
+			const api = pdf2macmdApi(this.app);
+			if (!api) {
+				setting.setDesc(t("set.appleVision.missing"));
+				return;
+			}
+			try {
+				const ok = await api.isAvailable();
+				setting.setDesc(ok ? t("set.appleVision.ready") : t("set.appleVision.noBinary"));
+			} catch {
+				setting.setDesc(t("set.appleVision.noBinary"));
+			}
+		})();
+	}
+
+	/** Clear the import history (content hashes), then refresh the count in the desc. */
+	private renderReset(setting: Setting): void {
+		setting.addButton((b) =>
+			b.setButtonText(t("set.reset.button")).onClick(async () => {
+				this.plugin.settings.processedHashes = [];
+				await this.plugin.saveSettings();
+				new Notice(t("notice.historyCleared"));
+				this.update();
+			})
+		);
+	}
+
+	/** Support link, at the very bottom of the settings screen. */
+	private renderSupport(setting: Setting): void {
+		const el = setting.settingEl;
+		el.empty();
+		el.addClass("booxidian-bmc-row");
+		const bmc = el.createEl("a", {
 			cls: "booxidian-bmc",
 			href: "https://buymeacoffee.com/webline",
 		});

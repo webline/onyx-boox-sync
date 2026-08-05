@@ -17,6 +17,27 @@ import { App, requestUrl } from "obsidian";
 import { BooxSyncSettings } from "../settings";
 import { reflowTranscript } from "./reflow";
 
+// Obsidian's requestUrl types `.json` as `any`; these describe the shapes we read
+// from each backend so responses cross into typed code at a single, explicit cast.
+interface ApiErrorBody {
+	error?: { message?: string };
+}
+interface AnthropicContentBlock {
+	type: string;
+	text?: string;
+}
+interface AnthropicResponse {
+	stop_reason?: string;
+	content?: AnthropicContentBlock[];
+}
+interface OpenAIChoice {
+	message?: { content?: string; reasoning_content?: string };
+	finish_reason?: string;
+}
+interface OpenAIResponse {
+	choices?: OpenAIChoice[];
+}
+
 const PROMPT =
 	"Transcribe the handwritten notes in this image into text. " +
 	"The handwriting wraps after only a few words per line, so DO NOT keep a line break " +
@@ -111,14 +132,14 @@ async function transcribeAnthropic(pngB64: string, settings: BooxSyncSettings): 
 	});
 
 	if (response.status !== 200) {
-		throw new Error(response.json?.error?.message ?? `HTTP ${response.status}`);
+		throw new Error((response.json as ApiErrorBody)?.error?.message ?? `HTTP ${response.status}`);
 	}
-	const data = response.json;
+	const data = response.json as AnthropicResponse;
 	if (data.stop_reason === "refusal") throw new Error("model declined the request");
 
 	return (data.content ?? [])
-		.filter((b: { type: string }) => b.type === "text")
-		.map((b: { text: string }) => b.text)
+		.filter((b) => b.type === "text")
+		.map((b) => b.text ?? "")
 		.join("")
 		.trim();
 }
@@ -163,9 +184,9 @@ async function transcribeOpenAICompatible(
 	});
 
 	if (response.status !== 200) {
-		throw new Error(response.json?.error?.message ?? `HTTP ${response.status} from ${base}`);
+		throw new Error((response.json as ApiErrorBody)?.error?.message ?? `HTTP ${response.status} from ${base}`);
 	}
-	const choice = response.json?.choices?.[0];
+	const choice = (response.json as OpenAIResponse)?.choices?.[0];
 	const message = choice?.message ?? {};
 	const content = typeof message.content === "string" ? message.content : "";
 	const reasoning = typeof message.reasoning_content === "string" ? message.reasoning_content : "";
@@ -234,8 +255,8 @@ async function transcribeAppleVision(pngB64: string, app: App): Promise<string> 
 	if (!api) {
 		throw new Error("PDF2MACMD plugin not installed or too old (needs the OCR API)");
 	}
-	// base64 → bytes (Buffer is a Uint8Array; safe on desktop, this plugin is desktop-only).
-	const bytes = Uint8Array.from(Buffer.from(pngB64, "base64"));
+	// base64 → bytes via the web-standard atob (no Node Buffer needed).
+	const bytes = Uint8Array.from(atob(pngB64), (c) => c.charCodeAt(0));
 	const text = await api.ocrImage(bytes, { languages: ["de-DE", "en-US"] });
 	return text.trim();
 }

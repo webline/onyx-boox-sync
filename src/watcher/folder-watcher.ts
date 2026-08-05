@@ -10,7 +10,7 @@
 import * as fs from "fs";
 import * as path from "path";
 
-export type FileHandler = (filePath: string, content: Buffer) => void | Promise<void>;
+export type FileHandler = (filePath: string, content: Uint8Array) => void | Promise<void>;
 
 export class FolderWatcher {
 	private watcher: fs.FSWatcher | null = null;
@@ -35,7 +35,7 @@ export class FolderWatcher {
 	private async handle(fileName: string): Promise<void> {
 		if (!this.matches(fileName)) return;
 		const full = path.join(this.folder, fileName);
-		let content: Buffer;
+		let content: Uint8Array;
 		try {
 			const stat = await fs.promises.stat(full);
 			if (!stat.isFile()) return;

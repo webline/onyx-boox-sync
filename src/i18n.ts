@@ -4,9 +4,11 @@
  *
  * Obsidian has no plugin i18n API, so this is the common pattern: a `t(key)`
  * lookup over per-language tables. The active language defaults to Obsidian's own
- * display language (localStorage "language") and can be overridden in settings.
+ * display language (via getLanguage()) and can be overridden in settings.
  * English is the fallback for any missing key.
  */
+
+import { getLanguage } from "obsidian";
 
 export type Lang = "en" | "de";
 export type LangPref = "auto" | Lang;
@@ -238,11 +240,10 @@ const TABLES: Record<Lang, Record<Key, string>> = { en: EN, de: DE };
 
 let current: Lang = "en";
 
-/** Detect Obsidian's display language from localStorage; default to English. */
+/** Detect Obsidian's display language via its public API; default to English. */
 function detect(): Lang {
 	try {
-		const l = (typeof window !== "undefined" && window.localStorage?.getItem("language")) || "";
-		return l.toLowerCase().startsWith("de") ? "de" : "en";
+		return getLanguage().toLowerCase().startsWith("de") ? "de" : "en";
 	} catch {
 		return "en";
 	}

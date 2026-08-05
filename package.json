@@ -1,6 +1,6 @@
 {
 	"name": "onyx-boox-sync",
-	"version": "1.0.1",
+	"version": "1.1.0",
 	"description": "Watches a folder for Onyx Boox annotation exports and imports them into Obsidian.",
 	"main": "main.js",
 	"type": "module",

@@ -17,9 +17,11 @@ import { inflateSync } from "zlib";
 import { BooxPage, BooxPdfDocument, BooxPdfEngine, BooxStroke } from "./boox-pdf-types";
 import { parseStrokeAppearance } from "./stroke-appearance";
 
+const latin1Decoder = new TextDecoder("latin1");
+
 /** 1:1 byte↔char view so regex offsets map straight back to the buffer. */
 function latin1(bytes: Uint8Array): string {
-	return Buffer.from(bytes).toString("latin1");
+	return latin1Decoder.decode(bytes);
 }
 
 /** Inflate the stream body of object `num`. Returns "" if it has none / fails. */
@@ -35,7 +37,7 @@ function inflateObject(bytes: Uint8Array, bin: string, num: number): string {
 	if (bytes[start] === 0x0a) start++;
 	const end = bin.indexOf("endstream", start);
 	try {
-		return inflateSync(Buffer.from(bytes.slice(start, end))).toString("latin1");
+		return latin1Decoder.decode(inflateSync(bytes.slice(start, end)));
 	} catch {
 		return "";
 	}

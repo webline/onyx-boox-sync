@@ -280,7 +280,7 @@ export async function importBooxPdf(
 	persistHashes: () => Promise<void>,
 	manifestDir?: string
 ): Promise<ImportResult> {
-	const hash = hashContent(Buffer.from(bytes).toString("latin1"));
+	const hash = hashContent(new TextDecoder("latin1").decode(bytes));
 	if (settings.skipAlreadyImported && settings.processedHashes.includes(hash)) {
 		return { created: [], skipped: true, reason: t("reason.alreadyImported") };
 	}

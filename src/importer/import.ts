@@ -116,7 +116,7 @@ export async function importRawExport(
 		// has content worth keeping — import it as a simple note (opt-out in settings).
 		if (settings.importPlainTextNotes && raw.trim().length > 0) {
 			await ensureFolder(app, settings.importFolder);
-			const title = sanitizeFileName(sourceLabel.replace(/\.[^.]+$/, "").replace(/ /g, " "));
+			const title = sanitizeFileName(sourceLabel.replace(/\.[^.]+$/, "").replace(/\u00A0/g, " "));
 			const path = await writeUnique(
 				app,
 				settings.importFolder,
