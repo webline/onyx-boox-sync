@@ -2,34 +2,33 @@
  * Onyx Boox Sync — wire up the bundled pdf.js + pdf-lib engine.
  * Copyright (c) 2026 Detlef Beyer. MIT License.
  *
- * Unlike the former mupdf backend, both libraries are plain JS and bundle straight
- * into main.js, so there is no ESM sidecar to import and no WASM to load. The one
- * runtime step is pointing pdf.js at its worker: we ship pdf.worker.min.mjs beside
- * main.js and hand pdf.js an `app://` resource URL for it (Obsidian allows those;
- * the `.mjs` extension makes pdf.js spin up a module worker). Configured once per
- * session; on any failure the caller falls back to the dependency-free regex parser.
+ * Both libraries are plain JS and bundle straight into main.js — no WASM, no ESM
+ * sidecar. The one runtime step is pointing pdf.js at its worker. Obsidian only
+ * ships main.js / manifest.json / styles.css to users, so we cannot rely on a
+ * separate worker file: instead the worker source is inlined into main.js (esbuild
+ * `virtual:pdf-worker`), turned into a blob module worker here, and handed to pdf.js
+ * as a worker port. Configured once per session; on any failure the caller falls
+ * back to the dependency-free regex parser.
  */
 
-import { App, normalizePath } from "obsidian";
+import { App } from "obsidian";
+import pdfWorkerCode from "virtual:pdf-worker";
 import { BooxPdfEngine } from "./boox-pdf-types";
-import { parseBooxPdfLib, setPdfWorkerSrc } from "./pdfjs-engine";
+import { parseBooxPdfLib, setPdfWorkerPort } from "./pdfjs-engine";
 
 let cached: BooxPdfEngine | null | undefined;
 
 /**
  * Return the pdf.js/pdf-lib engine, or undefined if the pdf.js worker cannot be
- * located. Caches the outcome (including failure) so we set it up once per session.
+ * started. Caches the outcome (including failure) so we set it up once per session.
  */
-export async function loadPdfEngine(app: App, manifestDir: string | undefined): Promise<BooxPdfEngine | undefined> {
+export async function loadPdfEngine(_app: App, _manifestDir: string | undefined): Promise<BooxPdfEngine | undefined> {
 	if (cached !== undefined) return cached ?? undefined;
-	if (!manifestDir) {
-		cached = null;
-		return undefined;
-	}
 
 	try {
-		const workerPath = normalizePath(`${manifestDir}/pdf.worker.min.mjs`);
-		setPdfWorkerSrc(app.vault.adapter.getResourcePath(workerPath));
+		const blob = new Blob([pdfWorkerCode], { type: "text/javascript" });
+		const worker = new Worker(URL.createObjectURL(blob), { type: "module" });
+		setPdfWorkerPort(worker);
 		cached = parseBooxPdfLib;
 		return parseBooxPdfLib;
 	} catch (e) {

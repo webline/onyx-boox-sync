@@ -1,0 +1,12 @@
+Booxidian
+Copyright (c) 2026 Detlef Beyer
+Licensed under the MIT License (see LICENSE).
+
+This product bundles third-party software under permissive licenses:
+
+  - pdf.js  (https://github.com/mozilla/pdf.js)   — Apache License 2.0
+      The pdf.js worker source is inlined into main.js.
+  - pdf-lib (https://github.com/Hopding/pdf-lib)  — MIT License
+
+The Boox export-format handling is a modernized, rewritten take on the parsing
+logic in Akos Balasko's "Onyx Boox Annotation & Highlight Extractor" (MIT).

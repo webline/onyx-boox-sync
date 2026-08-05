@@ -14,8 +14,10 @@ export type FileHandler = (filePath: string, content: Buffer) => void | Promise<
 
 export class FolderWatcher {
 	private watcher: fs.FSWatcher | null = null;
-	private readonly debounce = new Map<string, ReturnType<typeof setTimeout>>();
-	private pollTimer: ReturnType<typeof setInterval> | null = null;
+	// Browser timer handles are numbers (window.setTimeout / setInterval); @types/node
+	// muddies ReturnType<typeof …>, so pin them explicitly.
+	private readonly debounce = new Map<string, number>();
+	private pollTimer: number | null = null;
 	/** Last-seen size:mtime signature per file, so a poll skips unchanged files. */
 	private readonly seen = new Map<string, string>();
 
@@ -54,10 +56,10 @@ export class FolderWatcher {
 	/** fs.watch can fire several times for one save; collapse them per file. */
 	private schedule(fileName: string): void {
 		const existing = this.debounce.get(fileName);
-		if (existing) clearTimeout(existing);
+		if (existing) window.clearTimeout(existing);
 		this.debounce.set(
 			fileName,
-			setTimeout(() => {
+			window.setTimeout(() => {
 				this.debounce.delete(fileName);
 				void this.handle(fileName);
 			}, 400)
@@ -86,7 +88,7 @@ export class FolderWatcher {
 	 */
 	startPolling(intervalMs: number): void {
 		if (intervalMs <= 0) return;
-		this.pollTimer = setInterval(() => void this.pollOnce(), intervalMs);
+		this.pollTimer = window.setInterval(() => void this.pollOnce(), intervalMs);
 	}
 
 	private async pollOnce(): Promise<void> {
@@ -126,10 +128,10 @@ export class FolderWatcher {
 		this.watcher?.close();
 		this.watcher = null;
 		if (this.pollTimer) {
-			clearInterval(this.pollTimer);
+			window.clearInterval(this.pollTimer);
 			this.pollTimer = null;
 		}
-		for (const t of this.debounce.values()) clearTimeout(t);
+		for (const t of this.debounce.values()) window.clearTimeout(t);
 		this.debounce.clear();
 	}
 }

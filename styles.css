@@ -38,7 +38,8 @@
 	font-variant-numeric: tabular-nums;
 }
 
-.booxidian-bmc {
+/* `a.` selector: beats the theme's `a { color }` on specificity, no !important. */
+a.booxidian-bmc {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
@@ -46,7 +47,7 @@
 	padding: 8px 16px;
 	border-radius: 8px;
 	background: #ffdd00;
-	color: #0d0d0d !important;
+	color: #0d0d0d;
 	font-weight: 600;
 	text-decoration: none;
 	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
@@ -62,4 +63,8 @@
 .booxidian-bmc .booxidian-bmc-emoji {
 	font-size: 1.15em;
 	line-height: 1;
+}
+
+.booxidian-template-input {
+	width: 100%;
 }

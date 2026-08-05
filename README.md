@@ -65,9 +65,9 @@ Everything is **deduplicated by content hash**, so re-scanning a folder never cr
 
 **From the Community Plugins browser** (once accepted): Settings → Community plugins → Browse → search **Booxidian** → Install → Enable.
 
-**Manually:** download `main.js`, `manifest.json`, `styles.css` and `pdf.worker.min.mjs` from the [latest release](https://github.com/webline/onyx-boox-sync/releases) into
+**Manually:** download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/webline/onyx-boox-sync/releases) into
 `<vault>/.obsidian/plugins/onyx-boox-sync/`, then enable the plugin in Settings → Community plugins.
-(`pdf.worker.min.mjs` is pdf.js's worker; the PDF engine itself is bundled into `main.js`.)
+(The PDF engine — including pdf.js's worker — is bundled into `main.js`.)
 
 
 ## Getting your files from the Boox to your Mac
@@ -154,8 +154,8 @@ npm run build   # type-check + production bundle
 npm test        # parser unit tests
 ```
 
-To try it in Obsidian, symlink or copy `main.js`, `manifest.json`, `styles.css` and
-`pdf.worker.min.mjs` into `<vault>/.obsidian/plugins/onyx-boox-sync/`, then enable it.
+To try it in Obsidian, symlink or copy `main.js`, `manifest.json` and `styles.css`
+into `<vault>/.obsidian/plugins/onyx-boox-sync/`, then enable it.
 
 
 ## Support
@@ -177,7 +177,7 @@ Akos Balasko's *Onyx Boox Annotation & Highlight Extractor* (MIT).
 
 The plugin bundles two permissively-licensed libraries for its PDF work: **pdf-lib** (MIT) reads
 the document structure and annotations, and **pdf.js** (Apache-2.0) extracts the positioned text
-under highlights. Both are attributed in [LICENSE](LICENSE).
+under highlights (its worker is inlined into `main.js`). Both are attributed in [NOTICE](NOTICE).
 
 ---
 

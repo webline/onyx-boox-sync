@@ -9,7 +9,6 @@ import {
 	Plugin,
 	PluginSettingTab,
 	Setting,
-	TAbstractFile,
 	TFile,
 } from "obsidian";
 import { BooxSyncSettings, DEFAULT_SETTINGS } from "./settings";
@@ -183,9 +182,9 @@ class BooxSyncSettingTab extends PluginSettingTab {
 		logo.src = LOGO_DATA_URI;
 		logo.setAttribute("alt", "Booxidian");
 		const titleBox = header.createDiv();
-		titleBox.createEl("div", { text: "Booxidian", cls: "booxidian-brand" });
-		titleBox.createEl("div", { text: "Onyx Boox → Obsidian", cls: "booxidian-sub" });
-		header.createEl("div", { text: `v${this.plugin.manifest.version}`, cls: "booxidian-version" });
+		titleBox.createDiv({ text: "Booxidian", cls: "booxidian-brand" });
+		titleBox.createDiv({ text: "Onyx Boox → Obsidian", cls: "booxidian-sub" });
+		header.createDiv({ text: `v${this.plugin.manifest.version}`, cls: "booxidian-version" });
 
 		new Setting(containerEl)
 			.setName(t("set.language.name"))
@@ -321,7 +320,7 @@ class BooxSyncSettingTab extends PluginSettingTab {
 					await save();
 				});
 				ta.inputEl.rows = 6;
-				ta.inputEl.style.width = "100%";
+				ta.inputEl.addClass("booxidian-template-input");
 			});
 
 		new Setting(containerEl).setName(t("set.section.handwriting")).setHeading();

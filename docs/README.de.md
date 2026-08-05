@@ -59,9 +59,9 @@ Alles wird **per Content-Hash dedupliziert**, ein erneuter Scan erzeugt also nie
 
 **Über den Community-Plugins-Browser** (sobald aufgenommen): Einstellungen → Community-Plugins → Durchsuchen → **Booxidian** suchen → Installieren → Aktivieren.
 
-**Manuell:** `main.js`, `manifest.json`, `styles.css` und `pdf.worker.min.mjs` aus dem [neuesten Release](https://github.com/webline/onyx-boox-sync/releases) nach
+**Manuell:** `main.js`, `manifest.json` und `styles.css` aus dem [neuesten Release](https://github.com/webline/onyx-boox-sync/releases) nach
 `<vault>/.obsidian/plugins/onyx-boox-sync/` laden, dann in Einstellungen → Community-Plugins aktivieren.
-(`pdf.worker.min.mjs` ist der Worker von pdf.js; die PDF-Engine selbst steckt in `main.js`.)
+(Die PDF-Engine — inklusive des pdf.js-Workers — steckt in `main.js`.)
 
 
 ## Die Dateien vom Boox auf den Mac bekommen
@@ -168,7 +168,7 @@ Akos Balaskos *Onyx Boox Annotation & Highlight Extractor* (MIT).
 
 Das Plugin bündelt zwei permissiv lizenzierte Bibliotheken für die PDF-Arbeit: **pdf-lib** (MIT) liest
 Dokumentstruktur und Annotationen, **pdf.js** (Apache-2.0) extrahiert den positionierten Text
-unter den Markierungen. Beide sind in [LICENSE](../LICENSE) genannt.
+unter den Markierungen (der Worker ist in `main.js` inline). Beide sind in [NOTICE](../NOTICE) genannt.
 
 ---
 

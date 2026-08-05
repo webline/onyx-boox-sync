@@ -48,10 +48,18 @@ function extractLocalText(content: string, reasoning: string): string {
 	return "";
 }
 
+/** UTF-8-safe base64 (replaces the deprecated `unescape(encodeURIComponent(...))` idiom). */
+function utf8Base64(s: string): string {
+	const bytes = new TextEncoder().encode(s);
+	let bin = "";
+	for (const b of bytes) bin += String.fromCharCode(b);
+	return btoa(bin);
+}
+
 /** Rasterize an SVG string to a base64 PNG using the renderer's canvas. */
 async function svgToPngBase64(svg: string, width: number, height: number): Promise<string> {
 	const scale = Math.min(1, 1600 / Math.max(width, height));
-	const canvas = document.createElement("canvas");
+	const canvas = createEl("canvas");
 	canvas.width = Math.max(1, Math.round(width * scale));
 	canvas.height = Math.max(1, Math.round(height * scale));
 
@@ -60,7 +68,7 @@ async function svgToPngBase64(svg: string, width: number, height: number): Promi
 	ctx.fillStyle = "white";
 	ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-	const dataUrl = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(svg)));
+	const dataUrl = "data:image/svg+xml;base64," + utf8Base64(svg);
 	await new Promise<void>((resolve, reject) => {
 		const img = new Image();
 		img.onload = () => {
@@ -248,7 +256,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 	return Promise.race([
 		p,
 		new Promise<T>((_, reject) =>
-			setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)
+			window.setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)
 		),
 	]);
 }

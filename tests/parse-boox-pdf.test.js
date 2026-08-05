@@ -43,7 +43,7 @@ async function bundleFromSource(exports, prefix) {
 /** Bundle the pdf.js + pdf-lib engine from source and point pdf.js at its worker. */
 async function loadEngine() {
 	const mod = await bundleFromSource(
-		`export { parseBooxPdfLib, setPdfWorkerSrc } from "./src/parser/pdfjs-engine";`,
+		`export { parseBooxPdfLib, setPdfWorkerSrc, dehyphenate } from "./src/parser/pdfjs-engine";`,
 		"boox-engine-"
 	);
 	mod.setPdfWorkerSrc(pathToFileURL(PDFJS_WORKER).href);
@@ -134,4 +134,20 @@ test(
 test("isBooxPdf: rejects a non-PDF", async () => {
 	const { isBooxPdf } = await loadFallback();
 	assert.equal(isBooxPdf(new Uint8Array([0x68, 0x69])), false);
+});
+
+test("dehyphenate: joins soft hyphenation, keeps real compounds and other dashes", async () => {
+	const { dehyphenate } = await loadEngine();
+	// soft hyphenation (lowercase continuation) → joined
+	assert.equal(
+		dehyphenate("Der Nationalismus ist ein poli- tisches Programm, historisch gese- hen, jung."),
+		"Der Nationalismus ist ein politisches Programm, historisch gesehen, jung."
+	);
+	// real compound (uppercase continuation) → hyphen kept, wrap space dropped
+	assert.equal(dehyphenate("die Nord- Süd-Achse"), "die Nord-Süd-Achse");
+	assert.equal(dehyphenate("per E- Mail"), "per E-Mail");
+	// left untouched: punctuation dash, number range, inline compound
+	assert.equal(dehyphenate("A und B - C"), "A und B - C");
+	assert.equal(dehyphenate("Seiten 10-20"), "Seiten 10-20");
+	assert.equal(dehyphenate("E-Mail und E-Book"), "E-Mail und E-Book");
 });

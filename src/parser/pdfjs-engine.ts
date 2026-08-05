@@ -37,13 +37,20 @@ import { parseStrokeAppearance, classifyStroke } from "./stroke-appearance";
 const latin1 = new TextDecoder("latin1");
 
 /**
- * Point pdf.js at its worker. The caller sets this once before parsing: the plugin
- * passes a `blob:` URL built from the worker code bundled into main.js; the test
- * harness passes the worker file path. Without it, pdf.js tries to `import()` a
- * worker module relative to the bundle, which fails.
+ * Point pdf.js at its worker as a URL. The test harness uses this with the worker
+ * file path; the plugin uses `setPdfWorkerPort` instead (see below).
  */
 export function setPdfWorkerSrc(src: string): void {
 	(pdfjs.GlobalWorkerOptions as { workerSrc: string }).workerSrc = src;
+}
+
+/**
+ * Hand pdf.js a ready-made worker port. The plugin builds a blob module worker
+ * from the worker code inlined into main.js and passes it here, so nothing has to
+ * be located on disk (Obsidian never ships extra release assets to users).
+ */
+export function setPdfWorkerPort(port: Worker): void {
+	(pdfjs.GlobalWorkerOptions as { workerPort: Worker }).workerPort = port;
 }
 
 /** A text run from pdf.js, reduced to its centre in bottom-left page space. */
@@ -163,6 +170,20 @@ function inQuads(cx: number, cy: number, quads: number[][]): boolean {
 	return false;
 }
 
+/**
+ * Undo soft hyphenation from PDF line wraps. A word split as "poli-⏎tisches"
+ * surfaces here as "poli- tisches"; join it when the continuation is lowercase (a
+ * single wrapped word). When the continuation is uppercase we keep the hyphen — it
+ * is almost certainly a real compound like "Nord-Süd" — but drop the wrap space.
+ * The pattern only fires on `letter-‹space›letter`, so punctuation dashes ("a - b"),
+ * number ranges ("10-20") and inline compounds ("E-Mail") are left untouched.
+ */
+export function dehyphenate(s: string): string {
+	return s
+		.replace(/(\p{L})-\s+(\p{Ll})/gu, "$1$2")
+		.replace(/(\p{L})-\s+(\p{Lu})/gu, "$1-$2");
+}
+
 /** Text under a highlight, in reading order, with a space inserted at line wraps. */
 function highlightText(runs: TextRun[], quads: number[][]): string {
 	let out = "";
@@ -173,7 +194,7 @@ function highlightText(runs: TextRun[], quads: number[][]): string {
 		out += r.str;
 		prevY = r.y;
 	}
-	return out.replace(/\s+/g, " ").trim();
+	return dehyphenate(out.replace(/\s+/g, " ").trim());
 }
 
 /** Extract each page's text runs (centre in bottom-left space) via pdf.js. */
@@ -257,11 +278,13 @@ export async function parseBooxPdfLib(bytes: Uint8Array): Promise<BooxPdfDocumen
 			}
 		}
 
-		const recognizedText = (textRuns[index] ?? [])
-			.map((r) => r.str)
-			.join(" ")
-			.replace(/\s+/g, " ")
-			.trim();
+		const recognizedText = dehyphenate(
+			(textRuns[index] ?? [])
+				.map((r) => r.str)
+				.join(" ")
+				.replace(/\s+/g, " ")
+				.trim()
+		);
 
 		pages.push({ index, mediaBox, strokes, highlights, recognizedText });
 	});
