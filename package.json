@@ -1,0 +1,33 @@
+{
+	"name": "onyx-boox-sync",
+	"version": "1.0.0",
+	"description": "Watches a folder for Onyx Boox annotation exports and imports them into Obsidian.",
+	"main": "main.js",
+	"type": "module",
+	"scripts": {
+		"dev": "node esbuild.config.mjs",
+		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"test": "node --test"
+	},
+	"keywords": [
+		"obsidian",
+		"onyx",
+		"boox",
+		"annotations",
+		"highlights"
+	],
+	"author": "Detlef Beyer",
+	"license": "MIT",
+	"devDependencies": {
+		"@types/node": "^20.11.0",
+		"builtin-modules": "^3.3.0",
+		"esbuild": "^0.20.0",
+		"obsidian": "latest",
+		"tslib": "^2.6.2",
+		"typescript": "^5.3.3"
+	},
+	"dependencies": {
+		"pdf-lib": "^1.17.1",
+		"pdfjs-dist": "^4.10.38"
+	}
+}

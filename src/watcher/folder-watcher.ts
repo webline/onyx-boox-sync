@@ -1,0 +1,135 @@
+/*
+ * Onyx Boox Sync — watch an external folder for new export files.
+ * Copyright (c) 2026 Detlef Beyer. MIT License.
+ *
+ * Desktop only: uses Node's fs. The folder lives OUTSIDE the vault
+ * (BooxDrop download dir, a mounted device, a Dropbox/Syncthing folder),
+ * which Obsidian's own vault events cannot see.
+ */
+
+import * as fs from "fs";
+import * as path from "path";
+
+export type FileHandler = (filePath: string, content: Buffer) => void | Promise<void>;
+
+export class FolderWatcher {
+	private watcher: fs.FSWatcher | null = null;
+	private readonly debounce = new Map<string, ReturnType<typeof setTimeout>>();
+	private pollTimer: ReturnType<typeof setInterval> | null = null;
+	/** Last-seen size:mtime signature per file, so a poll skips unchanged files. */
+	private readonly seen = new Map<string, string>();
+
+	constructor(
+		private readonly folder: string,
+		private readonly extensions: string[],
+		private readonly onFile: FileHandler
+	) {}
+
+	private matches(fileName: string): boolean {
+		const ext = path.extname(fileName).slice(1).toLowerCase();
+		return this.extensions.map((e) => e.toLowerCase()).includes(ext);
+	}
+
+	private async handle(fileName: string): Promise<void> {
+		if (!this.matches(fileName)) return;
+		const full = path.join(this.folder, fileName);
+		let content: Buffer;
+		try {
+			const stat = await fs.promises.stat(full);
+			if (!stat.isFile()) return;
+			content = await fs.promises.readFile(full);
+		} catch {
+			/* file vanished or is mid-write — the next event will retry */
+			return;
+		}
+		// Import errors are the caller's bug, not a transient file race — surface them
+		// instead of swallowing (a silent failure looks like "nothing happened").
+		try {
+			await this.onFile(full, content);
+		} catch (e) {
+			console.error(`Boox: import failed for ${full}`, e);
+		}
+	}
+
+	/** fs.watch can fire several times for one save; collapse them per file. */
+	private schedule(fileName: string): void {
+		const existing = this.debounce.get(fileName);
+		if (existing) clearTimeout(existing);
+		this.debounce.set(
+			fileName,
+			setTimeout(() => {
+				this.debounce.delete(fileName);
+				void this.handle(fileName);
+			}, 400)
+		);
+	}
+
+	start(): { ok: boolean; error?: string } {
+		if (!this.folder) return { ok: false, error: "no folder configured" };
+		if (!fs.existsSync(this.folder)) return { ok: false, error: "folder does not exist" };
+		try {
+			this.watcher = fs.watch(this.folder, (_event, fileName) => {
+				if (fileName) this.schedule(fileName.toString());
+			});
+			return { ok: true };
+		} catch (e) {
+			return { ok: false, error: (e as Error).message };
+		}
+	}
+
+	/**
+	 * Periodic fallback for events fs.watch misses — notably Syncthing, which writes a
+	 * temp file and then atomically renames it (macOS FSEvents reports such renames
+	 * unreliably). Re-scans the folder every `intervalMs` and handles only files whose
+	 * size/mtime changed since the last poll; downstream content-hash dedup prevents
+	 * re-imports. `intervalMs <= 0` disables polling.
+	 */
+	startPolling(intervalMs: number): void {
+		if (intervalMs <= 0) return;
+		this.pollTimer = setInterval(() => void this.pollOnce(), intervalMs);
+	}
+
+	private async pollOnce(): Promise<void> {
+		if (!this.folder || !fs.existsSync(this.folder)) return;
+		let entries: string[];
+		try {
+			entries = await fs.promises.readdir(this.folder);
+		} catch {
+			return;
+		}
+		for (const name of entries) {
+			if (!this.matches(name)) continue;
+			let sig: string;
+			try {
+				const st = await fs.promises.stat(path.join(this.folder, name));
+				if (!st.isFile()) continue;
+				sig = `${st.size}:${st.mtimeMs}`;
+			} catch {
+				continue; // vanished mid-poll — next poll retries
+			}
+			if (this.seen.get(name) === sig) continue; // unchanged since last poll
+			this.seen.set(name, sig);
+			await this.handle(name);
+		}
+	}
+
+	/** Read every matching file already in the folder (used for manual "scan now"). */
+	async scanExisting(): Promise<void> {
+		if (!this.folder || !fs.existsSync(this.folder)) return;
+		const entries = await fs.promises.readdir(this.folder);
+		for (const name of entries) {
+			await this.handle(name);
+		}
+	}
+
+	stop(): void {
+		this.watcher?.close();
+		this.watcher = null;
+		if (this.pollTimer) {
+			clearInterval(this.pollTimer);
+			this.pollTimer = null;
+		}
+		for (const t of this.debounce.values()) clearTimeout(t);
+		this.debounce.clear();
+	}
+}

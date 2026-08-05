@@ -1,0 +1,175 @@
+<p align="center">
+  <img src="../booxidian-logo.svg" width="112" height="112" alt="Booxidian Logo">
+</p>
+
+<h1 align="center">Booxidian</h1>
+
+<p align="center">
+  <strong>Deine Onyx-Boox-Markierungen, Handschrift und Anmerkungen - automatisch in deinem Vault.</strong>
+</p>
+
+<p align="center">
+  <a href="../README.md">English</a> · <strong>Deutsch</strong>
+</p>
+
+---
+
+Booxidian ist ein Obsidian-Plugin, das einen Ordner auf **Onyx-Boox**-Exporte überwacht - Lesenotiz-Markierungen, Handschrift-PDFs und annotierte PDFs - und sie automatisch in deinen Vault importiert, ohne das manuelle Umbenennen und Verschieben.
+
+Nur Desktop (nutzt Nodes Dateisystem, um Ordner außerhalb des Vaults zu überwachen). Die Oberfläche des Plugins und die erzeugten Notizen gibt es auf **Deutsch und Englisch** (automatisch erkannt, überschreibbar).
+
+
+## Warum es das gibt
+
+Der Onyx-Boox-Exportweg ist mühsam: durchs Inhaltsverzeichnis tippen, in den lokalen Speicher exportieren, `.txt` in `.md` umbenennen, in den Vault verschieben, dann von Hand einen Extractor anstoßen. Booxidian nimmt die letzten drei Schritte ab - richte es auf einen Ordner, und jeder neue Export, der dort landet, wird zu Notizen.
+
+
+## Was es importiert
+
+| Boox-Export | Was Booxidian daraus macht |
+| --- | --- |
+| 📑 **Lesenotiz-Markierungen** (`.txt` / `.md`) | Saubere Markierungs-Notizen - eine pro Buch oder eine pro Buchseite in einem Unterordner. Beide Firmware-Layouts (V1 und V2). |
+| ✍️ **Handschrift-PDFs** | Die Stiftstriche als **verlustfreies SVG** rekonstruiert, plus optionale **Text-Transkription** (vier Engines - siehe unten). |
+| 🖍️ **Annotierte PDFs** | Das PDF in den Vault kopiert + eine Begleitnotiz, die jede Markierung wortgenau zitiert, mit `#page=N`-Deeplinks zurück ins Dokument. |
+| 📝 **Reine Textnotizen** | Werden unverändert importiert. |
+
+Alles wird **per Content-Hash dedupliziert**, ein erneuter Scan erzeugt also nie Duplikate.
+
+
+## Screenshots
+
+**Handschrift → verlustfreies SVG + optionale KI-Transkription.** Die Stiftstriche bleiben als Vektor-Faksimile erhalten; die Transkription steht zum schnellen Lesen darüber.
+
+![Handschrift-Notiz: SVG-Faksimile mit KI-Transkription](screenshots/handwriting.png)
+
+**Annotierte PDFs werden zu wortgenauen Notizen mit Seiten-Deeplinks.** Jede Markierung der Quellseite (rechts) wird in der Begleitnotiz (links) zitiert und per `#page=N` zurückverlinkt.
+
+| Begleitnotiz | Quellseite |
+| --- | --- |
+| ![Begleitnotiz mit Seiten-Deeplinks](screenshots/highlights-note.png) | ![Markierte Quellseite](screenshots/source-page.png) |
+
+**Einstellungen** - Watch-Ordner, Auto-Import und Highlight-Vorlage (links); Handschrift-Anbieter, lokaler Endpunkt und Timeout (rechts).
+
+| Allgemein | Handschrift → Text |
+| --- | --- |
+| ![Allgemeine Einstellungen](screenshots/settings-general.png) | ![Transkriptions-Einstellungen](screenshots/settings-transcription.png) |
+
+
+## Installation
+
+**Über den Community-Plugins-Browser** (sobald aufgenommen): Einstellungen → Community-Plugins → Durchsuchen → **Booxidian** suchen → Installieren → Aktivieren.
+
+**Manuell:** `main.js`, `manifest.json`, `styles.css` und `pdf.worker.min.mjs` aus dem [neuesten Release](https://github.com/webline/onyx-boox-sync/releases) nach
+`<vault>/.obsidian/plugins/onyx-boox-sync/` laden, dann in Einstellungen → Community-Plugins aktivieren.
+(`pdf.worker.min.mjs` ist der Worker von pdf.js; die PDF-Engine selbst steckt in `main.js`.)
+
+
+## Die Dateien vom Boox auf den Mac bekommen
+
+Nimm, was zu dir passt, und setze es als **externen Überwachungsordner**:
+
+- **Syncthing** - P2P, keine Cloud, bidirektional; der Boox schreibt Exporte direkt in einen Ordner, der auf dem Mac landet. *(Empfohlen.)*
+- **BooxDrop** - Dateien vom Gerät in den Browser des Macs schieben, in einen festen Download-Ordner.
+- **Cloud-/Sync-Ordner** - den Boox in einen Dropbox-/iCloud-Ordner schreiben lassen, der ebenfalls auf den Mac synchronisiert.
+- **USB / eingebundenes Gerät** - den Mountpunkt direkt überwachen.
+
+Alternativ, wenn du Exporte *in* deinen Vault synchronisierst, setze stattdessen einen **zu überwachenden Vault-Unterordner**.
+
+
+## Handschrift → Text (optional, opt-in)
+
+Handschrift wird immer als verlustfreies SVG gesichert. Darüber hinaus kann Booxidian sie mit einer von vier Engines zu Text **transkribieren** - standardmäßig aus, und es kontaktiert erst dann etwas, wenn du es aktivierst und deinen eigenen Key/Endpunkt hinterlegst. Das Plugin liefert nie einen Key mit.
+
+- **Claude** oder **OpenAI** - Cloud-Vision-Modelle (dein Key).
+- **Lokal** - ein LM-Studio-/Ollama-Server auf deinem Rechner (OpenAI-kompatibler Endpunkt).
+- **Apple Vision** - **komplett on-device** auf macOS, kein API-Key, nichts verlässt deinen Mac.
+
+Die Transkription läuft im Hintergrund und blockiert den Import nie.
+
+### Apple Vision & PDF2MACMD
+
+> [!NOTE]
+> **Optional - nice to have.** Booxidian funktioniert komplett ohne. Es ergänzt lediglich eine
+> *kostenlose On-Device*-Transkription auf macOS. Weglassen, wenn dir Cloud oder lokal reichen.
+
+Booxidian liefert die On-Device-Engine nicht selbst mit; es delegiert an das Begleit-Plugin **PDF2MACMD**, das die signierte native Binary für dich verwaltet.
+
+PDF2MACMD ist **noch nicht** im Community-Verzeichnis, daher auf eine von zwei Arten installieren:
+
+- **Über [BRAT](https://github.com/TfTHacker/obsidian42-brat)** *(empfohlen)* - das **BRAT**-Plugin aus den Community-Plugins installieren, dann in BRAT → *Add Beta plugin* das Repo einfügen:
+  ```
+  webline/pdf2macmd-obsidian
+  ```
+  BRAT installiert es und hält es aktuell.
+- **Manuell** - die Release-Assets von [`webline/pdf2macmd-obsidian`](https://github.com/webline/pdf2macmd-obsidian) nach `<vault>/.obsidian/plugins/pdf2macmd/` laden.
+
+Dann:
+
+1. **PDF2MACMD** aktivieren (macOS). Es lädt seine eigene signierte Binary - kein separater Installer.
+2. In Booxidians Einstellungen unter *Handschrift transkribieren → Anbieter* **Apple Vision** wählen. Die Option erscheint nur, wenn PDF2MACMD (**0.2.0 oder neuer**) erkannt wird, mit einer Statuszeile, ob die Engine bereit ist.
+
+Unter Windows/Linux erscheint die Option schlicht nicht - die drei anderen Anbieter funktionieren wie gehabt.
+
+_Abwägung: Apple Vision ist schnell, kostenlos und privat und exzellent bei sauberer Handschrift und Druck; bei krakeliger Handschrift liest ein Cloud-Vision-Modell mehrdeutige Wörter aus dem Kontext manchmal besser._
+
+
+## Das Exportformat
+
+Zwei firmwareabhängige Layouts, beide abgedeckt:
+
+- **V1** - Blöcke durch eine gestrichelte Linie getrennt; jeder trägt `Time：`, `【Original Text】`, `【Annotations】`, `【Page Number】`. Das Kapitel ist die erste Zeile des Blocks.
+- **V2** - eine Kopfzeile mit `<<Titel>>Autor`; jeder Block beginnt mit `<Datum> | Page No.: <n>`; Kapiteltitel stehen in eigenen Blöcken; die Anmerkung folgt auf `【Note】`.
+
+Der Parser ist rein und framework-frei (`src/parser/`) und lässt sich damit ohne Obsidian unit-testen.
+
+
+## Template-Platzhalter
+
+Verwendet in der Einstellung **Highlight-Template**:
+
+| Platzhalter | Bedeutung |
+| --- | --- |
+| `{{text}}` | die markierte Passage |
+| `{{note}}` | deine Anmerkung (kann leer sein) |
+| `{{page}}` | Seitenzahl |
+| `{{section}}` | Kapitel / Abschnitt |
+| `{{title}}` | Buchtitel |
+| `{{authors}}` | Autor(en) |
+| `{{date}}` | Zeitstempel der Markierung |
+| `{{#note}}…{{/note}}` | Block, der nur bei vorhandener Anmerkung erscheint |
+
+
+## Entwicklung
+
+```bash
+npm install
+npm run dev     # Watch-Build → main.js
+npm run build   # Typecheck + Production-Bundle
+npm test        # Parser-Unit-Tests
+```
+
+
+## Unterstützen
+
+Wenn Booxidian dir den Export-Tanz erspart, kannst du Danke sagen:
+
+<a href="https://www.buymeacoffee.com/webline"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-yellow" alt="Buy me a coffee"></a>
+
+
+## Dank
+
+Die Behandlung des Boox-Exportformats ist eine modernisierte, neu geschriebene Fassung der Parsing-Logik aus
+Akos Balaskos *Onyx Boox Annotation & Highlight Extractor* (MIT).
+
+
+## Lizenz
+
+**MIT** © Detlef Beyer - siehe [LICENSE](../LICENSE).
+
+Das Plugin bündelt zwei permissiv lizenzierte Bibliotheken für die PDF-Arbeit: **pdf-lib** (MIT) liest
+Dokumentstruktur und Annotationen, **pdf.js** (Apache-2.0) extrahiert den positionierten Text
+unter den Markierungen. Beide sind in [LICENSE](../LICENSE) genannt.
+
+---
+
+<sub>Onyx und BOOX sind Marken ihrer jeweiligen Inhaber. Booxidian ist ein unabhängiges, inoffizielles Projekt und steht in keiner Verbindung zu Onyx International oder Obsidian.md.</sub>

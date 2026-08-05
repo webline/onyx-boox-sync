@@ -1,0 +1,105 @@
+/*
+ * Onyx Boox Sync — plugin settings.
+ * Copyright (c) 2026 Detlef Beyer. MIT License.
+ */
+
+export interface BooxSyncSettings {
+	/** Absolute path outside the vault to watch (BooxDrop / USB mount / sync folder). Empty = disabled. */
+	watchFolderPath: string;
+	/** Watch this vault-relative subfolder as well (uses Obsidian's own events). Empty = disabled. */
+	watchVaultSubfolder: string;
+	/** Import automatically when a new matching file appears, instead of only on demand. */
+	autoImport: boolean;
+	/**
+	 * Fallback polling interval (seconds) for the external watch folder. fs.watch misses
+	 * some deliveries — notably Syncthing (temp file + atomic rename) — so a periodic
+	 * re-scan catches them. 0 disables polling (event-based only).
+	 */
+	pollIntervalSeconds: number;
+	/** Vault-relative folder the generated notes are written to. */
+	importFolder: string;
+	/** One note per book (each highlight a heading) vs. one note per highlight. */
+	oneNotePerBook: boolean;
+	/** Template for a single highlight. See README for placeholders. */
+	highlightTemplate: string;
+	/** Skip source files that were already imported (tracked by content hash). */
+	skipAlreadyImported: boolean;
+	/** Import a plain text file (device OCR note) as a note when it has no V1/V2 highlights. */
+	importPlainTextNotes: boolean;
+	/** Vault-relative folder that annotated source PDFs are copied into (Type 2). */
+	pdfAttachmentFolder: string;
+	/** File extensions considered as Boox exports. */
+	watchedExtensions: string[];
+	/** Content hashes of files already imported. Managed by the plugin. */
+	processedHashes: string[];
+	/** UI + note language. "auto" follows Obsidian's display language. */
+	language: "auto" | "en" | "de";
+
+	// --- Handwriting → text (optional, opt-in, sends the image to a third party) ---
+
+	/** Transcribe handwriting to text via a vision model. Off by default. */
+	transcribeHandwriting: boolean;
+	/**
+	 * Which engine transcribes the handwriting:
+	 *   - "anthropic" / "openai": cloud vision models (need an API key).
+	 *   - "local": a local OpenAI-compatible vision server.
+	 *   - "apple-vision": on-device Apple Vision OCR via the PDF2MACMD plugin (macOS only,
+	 *     no key, nothing leaves the machine). Only usable when that plugin is installed.
+	 */
+	transcriptionProvider: "anthropic" | "openai" | "local" | "apple-vision";
+	/** The user's own Anthropic API key. Never leaves the vault except to api.anthropic.com. */
+	anthropicApiKey: string;
+	/** Anthropic vision model id. */
+	transcriptionModel: string;
+	/** The user's own OpenAI API key. Sent only to the OpenAI base URL. */
+	openaiApiKey: string;
+	/** OpenAI base URL (override for Azure/proxies). Empty = https://api.openai.com/v1. */
+	openaiBaseUrl: string;
+	/** OpenAI vision model id (e.g. gpt-4o). */
+	openaiModel: string;
+	/** Base URL of a local OpenAI-compatible server (LM Studio, Ollama, llama.cpp). */
+	localBaseUrl: string;
+	/** Optional API key for the local server (e.g. OpenRouter). */
+	localApiKey: string;
+	/** Model id served locally (must be vision-capable). */
+	localModel: string;
+	/**
+	 * Max seconds to wait for one page's transcription before giving up. A large local
+	 * vision model can need a few minutes on a dense page; a hung server must not stall
+	 * the import queue forever. Clamped to a sane range at use.
+	 */
+	transcriptionTimeoutSec: number;
+}
+
+export const DEFAULT_SETTINGS: BooxSyncSettings = {
+	watchFolderPath: "",
+	watchVaultSubfolder: "",
+	autoImport: true,
+	pollIntervalSeconds: 60,
+	importFolder: "Boox",
+	oneNotePerBook: true,
+	highlightTemplate: [
+		"> {{text}}",
+		"",
+		"{{#note}}**Note:** {{note}}",
+		"{{/note}}— p. {{page}}{{#section}} · {{section}}{{/section}}",
+		"",
+	].join("\n"),
+	skipAlreadyImported: true,
+	importPlainTextNotes: true,
+	pdfAttachmentFolder: "Anhänge/Boox",
+	watchedExtensions: ["txt", "md", "pdf"],
+	processedHashes: [],
+	language: "auto",
+	transcribeHandwriting: false,
+	transcriptionProvider: "anthropic",
+	anthropicApiKey: "",
+	transcriptionModel: "claude-opus-5",
+	openaiApiKey: "",
+	openaiBaseUrl: "",
+	openaiModel: "gpt-4o",
+	localBaseUrl: "http://localhost:1234/v1",
+	localApiKey: "",
+	localModel: "",
+	transcriptionTimeoutSec: 300,
+};

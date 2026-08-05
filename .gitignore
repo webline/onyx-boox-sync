@@ -1,0 +1,19 @@
+# build
+main.js
+pdf.worker.min.mjs
+*.js.map
+
+# deps
+node_modules/
+
+# obsidian
+data.json
+
+# os
+.DS_Store
+
+# personal sample exports (kept local, not versioned)
+tests/fixtures/*.pdf
+tests/fixtures/*.note
+tests/fixtures/*.svg
+tests/fixtures/*.txt

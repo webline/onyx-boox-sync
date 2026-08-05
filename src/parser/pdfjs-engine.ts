@@ -1,0 +1,270 @@
+/*
+ * Onyx Boox Sync — permissive PDF backend (pdf-lib + pdf.js) for BOOX PDFs.
+ * Copyright (c) 2026 Detlef Beyer. MIT License.
+ *
+ * Replaces the former mupdf backend. Two permissive libraries, split by strength:
+ *
+ *   - pdf-lib (MIT) does all the STRUCTURE: pages, media box, and every annotation
+ *     via the raw object model — `/Ink` paths, `#ONYX-STROKE` stamp appearance
+ *     streams, and `/Highlight` QuadPoints + colour.
+ *   - pdf.js (Apache-2.0) does only POSITIONED TEXT: the page text layer, which
+ *     gives the page's recognized text and the exact text under each highlight
+ *     (QuadPoints ∩ glyph positions).
+ *
+ * Both are plain JS, so this bundles straight into main.js — no WASM, no ESM
+ * sidecar. Everything stays in PDF-native space (bottom-left origin), which is what
+ * the stroke model and SVG renderer expect, so no Y-flipping is needed: pdf-lib's
+ * raw InkList, the stamp appearance streams, and pdf.js text positions all agree.
+ *
+ * Two handwriting formats: older Boox exports use `#ONYX-STROKE` stamps (strokes in
+ * the appearance stream); newer exports use standard `/Ink` annotations (an InkList
+ * of point paths). Both become strokes here.
+ */
+
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import {
+	PDFArray,
+	PDFDict,
+	PDFDocument,
+	PDFName,
+	PDFNumber,
+	PDFRawStream,
+	decodePDFRawStream,
+} from "pdf-lib";
+import { BooxPage, BooxPdfDocument, BooxPdfHighlight, BooxStroke, StrokeSegment } from "./boox-pdf-types";
+import { parseStrokeAppearance, classifyStroke } from "./stroke-appearance";
+
+const latin1 = new TextDecoder("latin1");
+
+/**
+ * Point pdf.js at its worker. The caller sets this once before parsing: the plugin
+ * passes a `blob:` URL built from the worker code bundled into main.js; the test
+ * harness passes the worker file path. Without it, pdf.js tries to `import()` a
+ * worker module relative to the bundle, which fails.
+ */
+export function setPdfWorkerSrc(src: string): void {
+	(pdfjs.GlobalWorkerOptions as { workerSrc: string }).workerSrc = src;
+}
+
+/** A text run from pdf.js, reduced to its centre in bottom-left page space. */
+interface TextRun {
+	str: string;
+	cx: number;
+	cy: number;
+	y: number;
+}
+
+// ---------------------------------------------------------------------------
+// Colour helpers — a PDF colour array (1 or 3 components, 0..1) → hex / rgb.
+// ---------------------------------------------------------------------------
+
+function rgbTriple(c: number[] | null): [number, number, number] {
+	if (!c || c.length === 0) return [0, 0, 0];
+	if (c.length === 1) return [c[0], c[0], c[0]];
+	if (c.length >= 3) return [c[0], c[1], c[2]];
+	return [0, 0, 0];
+}
+
+function rgbToHex([r, g, b]: [number, number, number]): string {
+	return (
+		"#" +
+		[r, g, b]
+			.map((v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0"))
+			.join("")
+	);
+}
+
+// ---------------------------------------------------------------------------
+// pdf-lib object-model access
+// ---------------------------------------------------------------------------
+
+/** Numbers of a (possibly indirect) PDF array, or []. */
+function numArray(dict: PDFDict, key: string): number[] {
+	const arr = dict.lookupMaybe(PDFName.of(key), PDFArray);
+	if (!arr) return [];
+	return arr.asArray().map((o) => (o instanceof PDFNumber ? o.asNumber() : NaN)).filter((n) => !Number.isNaN(n));
+}
+
+/** A name value, leading slash stripped and `#xx` escapes decoded, or "". */
+function decodeName(dict: PDFDict, key: string): string {
+	const s = dict.lookupMaybe(PDFName.of(key), PDFName);
+	if (!s) return "";
+	return s
+		.asString()
+		.replace(/^\//, "")
+		.replace(/#([0-9A-Fa-f]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)));
+}
+
+/** Annotation border width: `/BS<</W n>>`, else `/Border[_,_,w]`, else fallback. */
+function borderWidth(dict: PDFDict, fallback = 2): number {
+	const bs = dict.lookupMaybe(PDFName.of("BS"), PDFDict);
+	if (bs) {
+		const w = bs.lookupMaybe(PDFName.of("W"), PDFNumber);
+		if (w) return w.asNumber();
+	}
+	const border = numArray(dict, "Border");
+	if (border.length >= 3) return border[2];
+	return fallback;
+}
+
+/** A standard `/Ink` annotation → one stroke. InkList is raw bottom-left already. */
+function inkAnnotToStroke(dict: PDFDict, offset: { x: number; y: number }): BooxStroke | null {
+	const inkList = dict.lookupMaybe(PDFName.of("InkList"), PDFArray);
+	if (!inkList) return null;
+
+	const segments: StrokeSegment[] = [];
+	for (let p = 0; p < inkList.size(); p++) {
+		const path = inkList.lookup(p);
+		if (!(path instanceof PDFArray)) continue;
+		const pts = path.asArray().map((o) => (o instanceof PDFNumber ? o.asNumber() : NaN));
+		for (let i = 2; i + 1 < pts.length; i += 2) {
+			const [ax, ay, bx, by] = [pts[i - 2], pts[i - 1], pts[i], pts[i + 1]];
+			if ([ax, ay, bx, by].some(Number.isNaN)) continue;
+			segments.push({ x1: ax - offset.x, y1: ay - offset.y, x2: bx - offset.x, y2: by - offset.y });
+		}
+	}
+	if (segments.length === 0) return null;
+
+	const rgb = rgbTriple(numArray(dict, "C"));
+	return {
+		segments,
+		color: rgbToHex(rgb),
+		width: borderWidth(dict) || 2,
+		kind: classifyStroke(...rgb),
+	};
+}
+
+/** The `/AP /N` appearance stream of an annotation, inflated to a latin1 string, or "". */
+function appearanceStream(dict: PDFDict): string {
+	try {
+		const ap = dict.lookupMaybe(PDFName.of("AP"), PDFDict);
+		if (!ap) return "";
+		const n = ap.lookup(PDFName.of("N"));
+		if (!(n instanceof PDFRawStream)) return "";
+		return latin1.decode(decodePDFRawStream(n).decode());
+	} catch {
+		return "";
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Highlight text — QuadPoints ∩ the pdf.js text layer
+// ---------------------------------------------------------------------------
+
+/** True if (cx,cy) falls in the union bbox of a highlight's quads (flat 8-number groups). */
+function inQuads(cx: number, cy: number, quads: number[][]): boolean {
+	for (const q of quads) {
+		const xs = [q[0], q[2], q[4], q[6]];
+		const ys = [q[1], q[3], q[5], q[7]];
+		if (cx >= Math.min(...xs) && cx <= Math.max(...xs) && cy >= Math.min(...ys) && cy <= Math.max(...ys)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** Text under a highlight, in reading order, with a space inserted at line wraps. */
+function highlightText(runs: TextRun[], quads: number[][]): string {
+	let out = "";
+	let prevY: number | null = null;
+	for (const r of runs) {
+		if (!inQuads(r.cx, r.cy, quads)) continue;
+		if (prevY !== null && Math.abs(r.y - prevY) > 4 && !/\s$/.test(out)) out += " ";
+		out += r.str;
+		prevY = r.y;
+	}
+	return out.replace(/\s+/g, " ").trim();
+}
+
+/** Extract each page's text runs (centre in bottom-left space) via pdf.js. */
+async function pageTextRuns(data: Uint8Array): Promise<TextRun[][]> {
+	const doc = await pdfjs.getDocument({
+		data,
+		isEvalSupported: false,
+		useSystemFonts: false,
+		// Fonts are irrelevant to positions; skip the (blocked) network fetch.
+		disableFontFace: true,
+	}).promise;
+	try {
+		const perPage: TextRun[][] = [];
+		for (let i = 1; i <= doc.numPages; i++) {
+			const page = await doc.getPage(i);
+			const tc = await page.getTextContent();
+			const runs: TextRun[] = [];
+			for (const item of tc.items) {
+				const it = item as { str?: string; transform?: number[]; width?: number; height?: number };
+				if (!it.str || !it.transform) continue;
+				const x = it.transform[4];
+				const y = it.transform[5];
+				runs.push({ str: it.str, cx: x + (it.width ?? 0) / 2, cy: y + (it.height ?? 0) / 2, y });
+			}
+			perPage.push(runs);
+			page.cleanup();
+		}
+		return perPage;
+	} finally {
+		await doc.destroy();
+	}
+}
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Parse a BOOX PDF into the per-page document model using pdf-lib (structure) and
+ * pdf.js (text). Mirrors the former mupdf engine's output exactly.
+ */
+export async function parseBooxPdfLib(bytes: Uint8Array): Promise<BooxPdfDocument> {
+	// pdf.js may detach its input buffer, so hand each library its own copy.
+	const textRuns = await pageTextRuns(new Uint8Array(bytes));
+	const doc = await PDFDocument.load(new Uint8Array(bytes), { updateMetadata: false });
+
+	const pages: BooxPage[] = [];
+	doc.getPages().forEach((page, index) => {
+		const box = page.getMediaBox();
+		const offset = { x: box.x, y: box.y };
+		const mediaBox = { width: box.width, height: box.height };
+
+		const strokes: BooxStroke[] = [];
+		const highlights: BooxPdfHighlight[] = [];
+
+		const annots = page.node.Annots();
+		for (let a = 0; annots && a < annots.size(); a++) {
+			const obj = annots.lookup(a);
+			if (!(obj instanceof PDFDict)) continue;
+			const dict = obj;
+			const type = decodeName(dict, "Subtype");
+
+			if (type === "Ink") {
+				const stroke = inkAnnotToStroke(dict, offset);
+				if (stroke) strokes.push(stroke);
+			} else if (type === "Stamp") {
+				// Onyx handwriting stamps carry /Name /#ONYX-STROKE (raw: /#23ONYX-STROKE).
+				if (decodeName(dict, "Name") !== "#ONYX-STROKE") continue;
+				const stroke = parseStrokeAppearance(appearanceStream(dict));
+				if (stroke) strokes.push(stroke);
+			} else if (type === "Highlight") {
+				const flat = numArray(dict, "QuadPoints");
+				if (flat.length < 8) continue;
+				const quads: number[][] = [];
+				for (let i = 0; i + 8 <= flat.length; i += 8) {
+					quads.push(flat.slice(i, i + 8).map((v, k) => (k % 2 === 0 ? v - offset.x : v - offset.y)));
+				}
+				highlights.push({
+					text: highlightText(textRuns[index] ?? [], quads),
+					color: rgbToHex(rgbTriple(numArray(dict, "C"))),
+					quads,
+				});
+			}
+		}
+
+		const recognizedText = (textRuns[index] ?? [])
+			.map((r) => r.str)
+			.join(" ")
+			.replace(/\s+/g, " ")
+			.trim();
+
+		pages.push({ index, mediaBox, strokes, highlights, recognizedText });
+	});
+
+	return { pages, pageCount: pages.length };
+}
