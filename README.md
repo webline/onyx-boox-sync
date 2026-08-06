@@ -134,6 +134,25 @@ On Windows/Linux the option simply doesn't show - the other three providers work
 _Trade-off: Apple Vision is fast, free and private, and excellent for clean handwriting and print; for messy handwriting a cloud vision model may still read ambiguous words better from context._
 
 
+## Privacy & network
+
+**Out of the box, Booxidian makes zero network requests.** Watching folders, parsing exports, and writing notes all happen locally on your machine - nothing is uploaded, and the plugin phones no home. There is no telemetry, no analytics, and no crash reporting.
+
+The **only** thing that ever leaves your machine is optional handwriting transcription, and only when you enable it (off by default) and pick a **cloud** provider. Each request sends one rendered PNG image of the handwriting page, the model id you chose, and your own API key (as the authorization header) - nothing else. One request is made per transcribed page; an idle plugin sends nothing.
+
+| Provider | Where the image goes | Data sent |
+| --- | --- | --- |
+| **Apple Vision** | Nowhere - on-device (macOS) | Nothing leaves your Mac |
+| **Local** | Your own server, default `http://localhost:1234/v1` | Stays on your machine / LAN, unless you point it at a remote endpoint |
+| **Claude** | `https://api.anthropic.com/v1/messages` | Page image + model id + your Anthropic key |
+| **OpenAI** | `https://api.openai.com/v1` (or your Azure / proxy override) | Page image + model id + your OpenAI key |
+
+Your API keys are stored in the plugin's own settings (`data.json` in your vault) and are sent only to the provider you configured. **The plugin never ships a key of its own.** If you never enable transcription, or you use Apple Vision or a local server, no data ever leaves your machine.
+
+> [!NOTE]
+> A static scan of the bundle counts ~12 potential network call sites - these are the request paths for the cloud providers above (Anthropic and OpenAI-compatible), not calls that fire on their own. They only execute when you actively transcribe a page with a cloud engine.
+
+
 ## The export format
 
 Two firmware-dependent layouts, both handled:

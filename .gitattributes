@@ -1,0 +1,18 @@
+# Keep dev-only / internal files out of the PUBLIC repo.
+#
+# The public repo (webline/onyx-boox-sync) is produced by mirroring the tracked
+# source with `git archive HEAD` (see docs/PUBLISHING.md). git archive honours the
+# `export-ignore` attribute, so every path marked below is automatically omitted
+# from the public mirror — no manual deny-list needed.
+#
+# Note: plain .gitignore can NOT do this — it only affects untracked files and is
+# not export-aware. export-ignore is the Git-native mechanism for "don't ship this
+# in the exported/distributed tree", which is exactly the public mirror.
+
+TODO.md                 export-ignore
+docs/PUBLISHING.md      export-ignore
+docs/pdf-behavior.md    export-ignore
+docs/boox-pdf-format.md export-ignore
+docs/roadmap.md         export-ignore
+scripts/                export-ignore
+Logo_Booxidian_1/       export-ignore

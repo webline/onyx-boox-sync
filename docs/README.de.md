@@ -128,6 +128,25 @@ Unter Windows/Linux erscheint die Option schlicht nicht - die drei anderen Anbie
 _Abwägung: Apple Vision ist schnell, kostenlos und privat und exzellent bei sauberer Handschrift und Druck; bei krakeliger Handschrift liest ein Cloud-Vision-Modell mehrdeutige Wörter aus dem Kontext manchmal besser._
 
 
+## Datenschutz & Netzwerk
+
+**Von Haus aus stellt Booxidian keine einzige Netzwerkanfrage.** Ordner überwachen, Exporte parsen und Notizen schreiben passiert alles lokal auf deiner Maschine - nichts wird hochgeladen, das Plugin funkt nirgends nach Hause. Kein Telemetrie, keine Analytics, keine Absturzberichte.
+
+Das **Einzige**, was deine Maschine je verlässt, ist die optionale Handschrift-Transkription, und auch nur, wenn du sie aktivierst (standardmäßig aus) und einen **Cloud**-Anbieter wählst. Jede Anfrage sendet ein gerendertes PNG der Handschriftseite, die von dir gewählte Modell-ID und deinen eigenen API-Key (als Authorization-Header) - sonst nichts. Es wird eine Anfrage pro transkribierter Seite gestellt; ein untätiges Plugin sendet nichts.
+
+| Anbieter | Wohin das Bild geht | Gesendete Daten |
+| --- | --- | --- |
+| **Apple Vision** | Nirgendwohin - on-device (macOS) | Nichts verlässt deinen Mac |
+| **Local** | Dein eigener Server, Standard `http://localhost:1234/v1` | Bleibt auf deiner Maschine / im LAN, außer du zeigst auf einen entfernten Endpunkt |
+| **Claude** | `https://api.anthropic.com/v1/messages` | Seitenbild + Modell-ID + dein Anthropic-Key |
+| **OpenAI** | `https://api.openai.com/v1` (oder dein Azure-/Proxy-Override) | Seitenbild + Modell-ID + dein OpenAI-Key |
+
+Deine API-Keys liegen in den plugin-eigenen Einstellungen (`data.json` in deinem Vault) und werden nur an den von dir konfigurierten Anbieter gesendet. **Das Plugin liefert keinen eigenen Key mit.** Wenn du die Transkription nie aktivierst oder Apple Vision bzw. einen lokalen Server nutzt, verlassen keine Daten deine Maschine.
+
+> [!NOTE]
+> Ein statischer Scan des Bundles zählt ~12 potenzielle Netzwerk-Aufrufstellen - das sind die Request-Pfade der obigen Cloud-Anbieter (Anthropic und OpenAI-kompatibel), keine Aufrufe, die von selbst feuern. Sie werden nur ausgeführt, wenn du eine Seite aktiv mit einer Cloud-Engine transkribierst.
+
+
 ## Das Exportformat
 
 Zwei firmwareabhängige Layouts, beide abgedeckt:
