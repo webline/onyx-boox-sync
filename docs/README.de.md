@@ -64,6 +64,21 @@ Alles wird **per Content-Hash dedupliziert**, ein erneuter Scan erzeugt also nie
 (Die PDF-Engine — inklusive des pdf.js-Workers — steckt in `main.js`.)
 
 
+## Eine Notiz auf dem Boox exportieren
+
+Booxidian arbeitet mit dem **exportierten PDF** - der eine manuelle Schritt ist also, deinen handschriftlichen Notizblock im richtigen Format zu exportieren. Auf dem Gerät, unter **Notizen**:
+
+1. **Lange** auf den Notizblock tippen (oder ihn öffnen) und **Teilen und Exportieren** wählen.
+2. **Format → Vektor-PDF.** Das ist die entscheidende Wahl: Ein Vektor-PDF enthält die Stiftzüge als echte Vektoren, aus denen Booxidian ein verlustfreies SVG rekonstruiert. **Nicht** *Bitmap-PDF* (ein flaches Rasterbild), *Einzelne Seite (PNG)*, *TXT* oder *.note* wählen - daraus lässt sich weder Vektor-Handschrift noch Highlight-Text zurückgewinnen.
+3. **Ebenen → Sichtbar** ist der Normalfall; exportiert die Ebenen, die du siehst. **Alle** nur, wenn du auch ausgeblendete Ebenen willst.
+4. **Größe → Original** - das native Seitenmaß behalten, nicht auf A4/A3 skalieren.
+5. **Exportieren** in den von Booxidian überwachten Ordner (oder direkt dorthin **Teilen**).
+
+> Das `.note`-Format (Boox' eigenes Notizformat) wird bewusst **nicht** unterstützt - Booxidian liest stattdessen das Vektor-PDF.
+
+Annotierte Lese-PDFs und Lesenotiz-Highlights werden aus der **Reader**-App exportiert, nicht aus Notizen; leg auch die in denselben Überwachungsordner.
+
+
 ## Die Dateien vom Boox auf den Mac bekommen
 
 Nimm, was zu dir passt, und setze es als **externen Überwachungsordner**:

@@ -70,6 +70,21 @@ Everything is **deduplicated by content hash**, so re-scanning a folder never cr
 (The PDF engine — including pdf.js's worker — is bundled into `main.js`.)
 
 
+## Exporting a note from the Boox
+
+Booxidian works on the **exported PDF**, so the one manual step is exporting your handwritten notebook in the right format. On the device, in **Notes** (*Notizen*):
+
+1. **Long-press** the notebook (or open it) and choose **Share and Export** (*Teilen und Exportieren*).
+2. **Format → Vector PDF** (*Vektor-PDF*). This is the choice that matters: a vector PDF carries the pen strokes as real vectors, which Booxidian reconstructs into a lossless SVG. **Do not** pick *Bitmap-PDF* (a flat raster image), *Single page (PNG)*, *TXT*, or *.note* — none of those can be turned back into vector handwriting or into highlight text.
+3. **Layers** (*Ebenen*) **→ Visible** (*Sichtbar*) is the normal choice; it exports the layers you see. Pick **All** (*Alle*) only if you also want hidden layers.
+4. **Size** (*Größe*) **→ Original** — keep the note's native page size; don't rescale to A4/A3.
+5. **Export** it into the folder Booxidian watches (or **Share** it straight there).
+
+> The `.note` format (Boox's own notebook format) is deliberately **not** supported — Booxidian reads the vector PDF instead.
+
+Annotated reading PDFs and reading-note highlights are exported from the **reader** app, not the Notes app; drop those into the same watch folder.
+
+
 ## Getting your files from the Boox to your Mac
 
 Pick whichever fits you and set it as the **external watch folder**:
