@@ -101,6 +101,13 @@ Handschrift wird immer als verlustfreies SVG gesichert. Darüber hinaus kann Boo
 
 Die Transkription läuft im Hintergrund und blockiert den Import nie.
 
+### Lokale Modelle: Tempo, Genauigkeit & Reasoning
+
+Lokale Vision-Modelle unterscheiden sich stark; zwei Regler (unter **Erweitert**, standardmäßig zugeklappt) sind am wichtigsten:
+
+- **Reasoning-Modelle (z. B. Qwen3) können ins Timeout laufen.** Sie *denken* mitunter minutenlang, bevor sie antworten - genug, um den Seiten-Timeout zu reißen. Booxidian unterdrückt das standardmäßig (**Erweitert → Denken unterdrücken**, nur bei *local*). Für die *beste* Genauigkeit kannst du es ausschalten, dann aber **Erweitert → Transkriptions-Timeout** passend erhöhen. Am verlässlichsten schaltest du das Reasoning direkt im Server ab - in LM Studio das Modell mit deaktiviertem Thinking/Reasoning laden -, da manche Modelle den Request-Flag nur teilweise beachten.
+- **Der Bild-Detailgrad ist der stärkste Genauigkeitshebel.** Die Seite ist vektoriell, ein schärferes Rendern kostet also nichts außer Lesbarkeit. **Erweitert → Bild-Detailgrad (max. Kante)** steht auf `2048`; höher setzen, wenn ein lokales Modell krakelige Handschrift verliest. Bei Cloud-Anbietern ist es umgekehrt - sie verkleinern >~1568 px ohnehin, dort spart ein *kleinerer* Wert schlicht Tokens.
+
 ### Apple Vision & PDF2MACMD
 
 > [!NOTE]

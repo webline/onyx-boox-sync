@@ -17,8 +17,10 @@ const EN = {
 	// commands / ribbon / menu
 	"cmd.scanNow": "Scan watch folder now",
 	"cmd.importActive": "Import active file as Boox export",
+	"cmd.retranscribe": "Re-transcribe active note",
 	"ribbon.scan": "Scan Boox watch folder",
 	"menu.import": "Import as Boox export",
+	"menu.retranscribe": "Re-transcribe (Booxidian)",
 
 	// notices
 	"notice.noWatchFolder": "Booxidian: no watch folder set. Configure it in the plugin settings.",
@@ -30,6 +32,8 @@ const EN = {
 	"notice.historyCleared": "Booxidian: import history cleared.",
 	"notice.txDone": "Booxidian: transcription done for {name}.",
 	"notice.txFailed": "Booxidian: transcription failed for {name}.",
+	"notice.retxNoBlocks": "Booxidian: no handwriting to re-transcribe in this note.",
+	"notice.retxStarted": "Booxidian: re-transcribing {count} page(s)…",
 
 	// skip reasons
 	"reason.alreadyImported": "already imported",
@@ -44,7 +48,7 @@ const EN = {
 	"note.txPending": "Transcription in progress…",
 	"note.txPendingBody": "The full text is being added in the background.",
 	"note.txFailed": "Transcription failed ({error})",
-	"note.txFailedBody": "The SVG above is the record; re-import to retry.",
+	"note.txFailedBody": "The SVG above is the record; run 'Re-transcribe active note' to retry.",
 	"note.ocrDraft": "Boox handwriting recognition (unreliable draft)",
 	"note.ocrDraftBody": "The device recognized only part of the handwriting; verify against the image above.",
 	"note.noPage": "no page",
@@ -118,6 +122,12 @@ const EN = {
 	"set.localModel.desc": "Must be a vision-capable model loaded in your server (e.g. a Qwen2.5-VL or MiniCPM-V build).",
 	"set.txTimeout.name": "Transcription timeout (seconds)",
 	"set.txTimeout.desc": "How long to wait for one page before giving up (30–1800). Raise it for a slow local model; dense pages can need a few minutes. Transcriptions run one at a time, so a batch import never floods the server.",
+	"set.advanced.name": "Advanced",
+	"set.advanced.desc": "Fine-tune image detail, local reasoning and the timeout. The defaults are good — expand only if you want to trade speed against accuracy or token cost.",
+	"set.maxEdge.name": "Image detail (max edge, px)",
+	"set.maxEdge.desc": "Longest edge the page is rendered to before the model reads it (512–4096). Higher = sharper handwriting and fewer mistakes, best for local models. Lower = fewer vision tokens and lower cost — cloud providers shrink images past ~1568 px anyway.",
+	"set.suppressThinking.name": "Suppress thinking (local reasoning models)",
+	"set.suppressThinking.desc": "Reasoning models (e.g. Qwen3) can spend minutes thinking before they answer — enough to hit the timeout. On is fast and safe; turn it off for the model's best accuracy and raise the timeout to match.",
 	"set.reset.name": "Reset import history",
 	"set.reset.desc": "Forget which files were imported ({count} tracked). Re-scanning will re-import them.",
 	"set.reset.button": "Reset",
@@ -130,8 +140,10 @@ type Key = keyof typeof EN;
 const DE: Record<Key, string> = {
 	"cmd.scanNow": "Überwachten Ordner jetzt scannen",
 	"cmd.importActive": "Aktive Datei als Boox-Export importieren",
+	"cmd.retranscribe": "Aktive Notiz neu transkribieren",
 	"ribbon.scan": "Boox-Überwachungsordner scannen",
 	"menu.import": "Als Boox-Export importieren",
+	"menu.retranscribe": "Neu transkribieren (Booxidian)",
 
 	"notice.noWatchFolder": "Booxidian: Kein Überwachungsordner gesetzt. In den Plugin-Einstellungen konfigurieren.",
 	"notice.scanning": "Booxidian: Überwachungsordner wird gescannt…",
@@ -142,6 +154,8 @@ const DE: Record<Key, string> = {
 	"notice.historyCleared": "Booxidian: Import-Historie gelöscht.",
 	"notice.txDone": "Booxidian: Transkription fertig für {name}.",
 	"notice.txFailed": "Booxidian: Transkription fehlgeschlagen für {name}.",
+	"notice.retxNoBlocks": "Booxidian: In dieser Notiz gibt es keine Handschrift zum Neu-Transkribieren.",
+	"notice.retxStarted": "Booxidian: {count} Seite(n) werden neu transkribiert…",
 
 	"reason.alreadyImported": "bereits importiert",
 	"reason.noAnnotations": "keine Markierungen oder Handschrift gefunden",
@@ -154,7 +168,7 @@ const DE: Record<Key, string> = {
 	"note.txPending": "Transkription läuft…",
 	"note.txPendingBody": "Der Volltext wird im Hintergrund ergänzt.",
 	"note.txFailed": "Transkription fehlgeschlagen ({error})",
-	"note.txFailedBody": "Das SVG oben ist der Beleg; zum erneuten Versuch neu importieren.",
+	"note.txFailedBody": "Das SVG oben ist der Beleg; mit „Aktive Notiz neu transkribieren“ erneut versuchen.",
 	"note.ocrDraft": "Boox-Handschrifterkennung (unzuverlässiger Entwurf)",
 	"note.ocrDraftBody": "Das Gerät hat nur einen Teil der Handschrift erkannt; gegen das Bild oben prüfen.",
 	"note.noPage": "ohne Seite",
@@ -229,6 +243,12 @@ const DE: Record<Key, string> = {
 	"set.localModel.desc": "Muss ein vision-fähiges Modell sein, das im Server geladen ist (z. B. ein Qwen2.5-VL- oder MiniCPM-V-Build).",
 	"set.txTimeout.name": "Transkriptions-Timeout (Sekunden)",
 	"set.txTimeout.desc": "Wie lange pro Seite gewartet wird, bevor abgebrochen wird (30–1800). Für ein langsames lokales Modell höher setzen; dichte Seiten brauchen mitunter einige Minuten. Transkriptionen laufen einzeln nacheinander, ein Massen-Import flutet den Server also nicht.",
+	"set.advanced.name": "Erweitert",
+	"set.advanced.desc": "Bild-Detailgrad, lokales Reasoning und Timeout feinjustieren. Die Standardwerte passen — nur aufklappen, wenn du Tempo gegen Genauigkeit oder Token-Kosten abwägen willst.",
+	"set.maxEdge.name": "Bild-Detailgrad (max. Kante, px)",
+	"set.maxEdge.desc": "Längste Kante, auf die die Seite vor dem Modell gerendert wird (512–4096). Höher = schärfere Handschrift und weniger Fehler, ideal für lokale Modelle. Niedriger = weniger Vision-Tokens und geringere Kosten — Cloud-Anbieter verkleinern Bilder über ~1568 px ohnehin.",
+	"set.suppressThinking.name": "Denken unterdrücken (lokale Reasoning-Modelle)",
+	"set.suppressThinking.desc": "Reasoning-Modelle (z. B. Qwen3) denken mitunter minutenlang, bevor sie antworten — genug, um ins Timeout zu laufen. An ist schnell und sicher; für die beste Genauigkeit ausschalten und den Timeout entsprechend erhöhen.",
 	"set.reset.name": "Import-Historie zurücksetzen",
 	"set.reset.desc": "Vergessen, welche Dateien importiert wurden ({count} erfasst). Erneutes Scannen importiert sie wieder.",
 	"set.reset.button": "Zurücksetzen",

@@ -69,6 +69,21 @@ export interface BooxSyncSettings {
 	 * the import queue forever. Clamped to a sane range at use.
 	 */
 	transcriptionTimeoutSec: number;
+	/**
+	 * Longest edge (px) the page is rasterized to before it goes to the model. Strokes
+	 * are vectors, so this is lossless up to the value. The one knob that serves both
+	 * audiences in opposite directions: raise it for a sharper image (local models read
+	 * messy handwriting far better), lower it to spend fewer vision tokens (cloud
+	 * providers downscale past ~1568 px anyway). Clamped to a sane range at use.
+	 */
+	transcriptionMaxEdge: number;
+	/**
+	 * Local reasoning models (e.g. Qwen3) otherwise burn minutes on a chain-of-thought
+	 * before answering — enough to blow the timeout. On, we suppress it (`/no_think` +
+	 * enable_thinking:false) for speed; off trades speed for the model's best accuracy
+	 * (pair with a higher timeout). Local provider only.
+	 */
+	localSuppressThinking: boolean;
 }
 
 export const DEFAULT_SETTINGS: BooxSyncSettings = {
@@ -102,4 +117,6 @@ export const DEFAULT_SETTINGS: BooxSyncSettings = {
 	localApiKey: "",
 	localModel: "",
 	transcriptionTimeoutSec: 300,
+	transcriptionMaxEdge: 2048,
+	localSuppressThinking: true,
 };

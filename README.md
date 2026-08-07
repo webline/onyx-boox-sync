@@ -107,6 +107,13 @@ Handwriting is always saved as a lossless SVG. On top of that, Booxidian can **t
 
 Transcription runs in the background so it never stalls the import.
 
+### Local models: speed, accuracy & reasoning
+
+Local vision models vary a lot, and two knobs (under **Advanced**, collapsed by default) matter most:
+
+- **Reasoning models (e.g. Qwen3) can time out.** They may *think* for minutes before answering - long enough to hit the per-page timeout. Booxidian suppresses this by default (**Advanced → Suppress thinking**, local only). For the model's *best* accuracy you can turn it off, but then raise **Advanced → Transcription timeout** to match. Most reliably, disable reasoning in the server itself - in LM Studio, load the model with thinking/reasoning off - since some models only partly honour the request-level flag.
+- **Image detail is the biggest accuracy lever.** The page is vector, so a sharper render costs nothing but legibility. **Advanced → Image detail (max edge)** defaults to `2048`; raise it if a local model misreads messy handwriting. For cloud providers the opposite holds - they downscale past ~1568 px anyway, so a *smaller* value there simply saves tokens.
+
 ### Apple Vision & PDF2MACMD
 
 > [!NOTE]

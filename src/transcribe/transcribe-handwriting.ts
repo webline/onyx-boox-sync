@@ -49,14 +49,16 @@ const PROMPT =
 	"fences. If a word is illegible, write [?].";
 
 /**
- * Local-model variant: reasoning models (e.g. Qwen3) emit chain-of-thought and can
- * bury or omit the answer. Force a marker we can slice on, so the transcription is
- * recoverable even when the model thinks out loud first.
+ * Local-model variant. Reasoning models (e.g. Qwen3) otherwise spend minutes on a
+ * chain-of-thought before answering — on a local 27B that alone blows the timeout
+ * (measured: >8 min with thinking vs ~13 s without, same page). So we SUPPRESS
+ * thinking instead of accommodating it: `/no_think` in the prompt plus
+ * `enable_thinking: false` in the request body (see transcribeOpenAICompatible).
+ * The marker below stays only as a fallback slice-point for a model that ignores
+ * both and still emits its reasoning inline (handled by extractLocalText).
  */
 const LOCAL_MARKER = "ERGEBNIS:";
-const LOCAL_PROMPT =
-	PROMPT + ` When you are done thinking, output the marker "${LOCAL_MARKER}" once, on its own, ` +
-	"followed by the transcription and nothing else.";
+const LOCAL_PROMPT = "/no_think " + PROMPT;
 
 /** Pull the transcription out of a local model's reply, tolerating a thinking prefix. */
 function extractLocalText(content: string, reasoning: string): string {
@@ -77,9 +79,22 @@ function utf8Base64(s: string): string {
 	return btoa(bin);
 }
 
+/**
+ * Longest-edge cap (px) for the rasterized page (default + clamp bounds). Strokes are
+ * vectors, so this is lossless up to the cap — a sharper image is the single biggest
+ * accuracy lever for handwriting that costs nothing at the model: legibility, not
+ * reasoning, is what most local vision models are short on. User-tunable via
+ * transcriptionMaxEdge; the floor keeps text legible, the ceiling stops a big Boox page
+ * from ballooning into needless vision tokens (encoders downscale beyond this anyway).
+ */
+const RASTER_MAX_EDGE_DEFAULT = 2048;
+const RASTER_MAX_EDGE_MIN = 512;
+const RASTER_MAX_EDGE_MAX = 4096;
+
 /** Rasterize an SVG string to a base64 PNG using the renderer's canvas. */
-async function svgToPngBase64(svg: string, width: number, height: number): Promise<string> {
-	const scale = Math.min(1, 1600 / Math.max(width, height));
+async function svgToPngBase64(svg: string, width: number, height: number, maxEdge: number): Promise<string> {
+	const cap = Math.min(RASTER_MAX_EDGE_MAX, Math.max(RASTER_MAX_EDGE_MIN, maxEdge || RASTER_MAX_EDGE_DEFAULT));
+	const scale = Math.min(1, cap / Math.max(width, height));
 	const canvas = createEl("canvas");
 	canvas.width = Math.max(1, Math.round(width * scale));
 	canvas.height = Math.max(1, Math.round(height * scale));
@@ -152,7 +167,7 @@ async function transcribeAnthropic(pngB64: string, settings: BooxSyncSettings): 
  */
 async function transcribeOpenAICompatible(
 	pngB64: string,
-	opts: { baseUrl: string; model: string; apiKey?: string; source: string }
+	opts: { baseUrl: string; model: string; apiKey?: string; source: string; noThink?: boolean }
 ): Promise<string> {
 	const base = opts.baseUrl.replace(/\/+$/, "");
 	if (!base) throw new Error(`no ${opts.source} server URL configured`);
@@ -161,25 +176,31 @@ async function transcribeOpenAICompatible(
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if (opts.apiKey) headers["authorization"] = `Bearer ${opts.apiKey}`;
 
+	const body: Record<string, unknown> = {
+		model: opts.model,
+		// Transcribing one page is short; 8k leaves ample room without inviting a
+		// reasoning model to fill a huge budget with chain-of-thought.
+		max_tokens: 8192,
+		messages: [
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: opts.noThink ? LOCAL_PROMPT : PROMPT },
+					{ type: "image_url", image_url: { url: `data:image/png;base64,${pngB64}` } },
+				],
+			},
+		],
+	};
+	// Local servers (LM Studio / llama.cpp / vLLM) honour this Qwen3 template flag to
+	// skip thinking; other backends ignore the unknown field. Not sent to OpenAI,
+	// which would reject an unknown parameter.
+	if (opts.noThink) body.chat_template_kwargs = { enable_thinking: false };
+
 	const response = await requestUrl({
 		url: `${base}/chat/completions`,
 		method: "POST",
 		headers,
-		body: JSON.stringify({
-			model: opts.model,
-			// Generous, so a reasoning model that thinks first still has room to emit the
-			// answer (a short budget → finish_reason "length" → empty content).
-			max_tokens: 16384,
-			messages: [
-				{
-					role: "user",
-					content: [
-						{ type: "text", text: LOCAL_PROMPT },
-						{ type: "image_url", image_url: { url: `data:image/png;base64,${pngB64}` } },
-					],
-				},
-			],
-		}),
+		body: JSON.stringify(body),
 		throw: false,
 	});
 
@@ -207,6 +228,7 @@ function transcribeLocal(pngB64: string, settings: BooxSyncSettings): Promise<st
 		model: settings.localModel,
 		apiKey: settings.localApiKey || undefined,
 		source: "local",
+		noThink: settings.localSuppressThinking,
 	});
 }
 
@@ -316,7 +338,7 @@ export async function transcribeHandwriting(
 	settings: BooxSyncSettings,
 	app: App
 ): Promise<string> {
-	const pngB64 = await svgToPngBase64(svg, mediaBox.width, mediaBox.height);
+	const pngB64 = await svgToPngBase64(svg, mediaBox.width, mediaBox.height, settings.transcriptionMaxEdge);
 	const timeoutMs =
 		Math.min(TIMEOUT_MAX_SEC, Math.max(TIMEOUT_MIN_SEC, settings.transcriptionTimeoutSec || 300)) * 1000;
 

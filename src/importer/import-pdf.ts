@@ -138,6 +138,113 @@ function scheduleTranscription(app: App, settings: BooxSyncSettings, notePath: s
 	})();
 }
 
+// ---------------------------------------------------------------------------
+// Re-transcribe an already-imported note in place (no source PDF needed)
+// ---------------------------------------------------------------------------
+
+interface RetxJob {
+	index: number;
+	svg: string;
+	mediaBox: { width: number; height: number };
+	svgFileName: string;
+}
+
+/**
+ * Rebuild the transcription jobs from an existing note. Each page's block still
+ * embeds its SVG, so we can re-run the vision model straight from the vault —
+ * the throwaway source PDF (discarded for handwriting notepads) is not needed.
+ */
+async function collectRetxJobs(app: App, file: TFile): Promise<RetxJob[]> {
+	const content = await app.vault.read(file);
+	const jobs: RetxJob[] = [];
+	const seen = new Set<number>();
+	const re = /%%boox-tx:(\d+)%%/g;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(content))) {
+		const index = Number(m[1]);
+		if (seen.has(index)) continue;
+		seen.add(index);
+
+		const start = content.indexOf(txStart(index));
+		const end = content.indexOf(txEnd(index));
+		if (start === -1 || end === -1) continue;
+		const block = content.slice(start, end);
+
+		const svgMatch = block.match(/!\[\[([^\]]+?\.svg)\]\]/);
+		if (!svgMatch) continue;
+		const svgFile = app.metadataCache.getFirstLinkpathDest(svgMatch[1], file.path);
+		if (!(svgFile instanceof TFile)) continue;
+
+		const svg = await app.vault.read(svgFile);
+		const vb = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
+		if (!vb) continue;
+		jobs.push({
+			index,
+			svg,
+			mediaBox: { width: Number(vb[1]), height: Number(vb[2]) },
+			svgFileName: svgFile.name,
+		});
+	}
+	return jobs;
+}
+
+/**
+ * Re-transcribe every handwriting page in an existing note, in place. Runs in the
+ * background and patches each page's block as its transcript returns. A page that
+ * fails is left exactly as it was — never overwritten with an error. Returns the
+ * number of pages queued (0 if the note has no handwriting blocks).
+ */
+export async function retranscribeActiveNote(
+	app: App,
+	settings: BooxSyncSettings,
+	file: TFile
+): Promise<number> {
+	const jobs = await collectRetxJobs(app, file);
+	if (jobs.length === 0) return 0;
+
+	const notePath = file.path;
+	void (async () => {
+		let anyOk = false;
+		for (const job of jobs) {
+			// Snapshot the current block so a failure restores it byte-for-byte.
+			const original = await readBlock(app, notePath, job.index);
+			await patchPage(app, notePath, job.index, pageBlock(job.index, job.svgFileName, { pending: true }));
+			try {
+				const transcript = await transcribeHandwriting(job.svg, job.mediaBox, settings, app);
+				await patchPage(
+					app,
+					notePath,
+					job.index,
+					pageBlock(job.index, job.svgFileName, { transcript, model: transcriptionModelLabel(settings) })
+				);
+				anyOk = true;
+			} catch (e) {
+				if (original !== null) await patchPage(app, notePath, job.index, original);
+				else
+					await patchPage(
+						app,
+						notePath,
+						job.index,
+						pageBlock(job.index, job.svgFileName, { failed: (e as Error).message })
+					);
+			}
+		}
+		new Notice(t(anyOk ? "notice.txDone" : "notice.txFailed", { name: basename(notePath) }));
+	})();
+	return jobs.length;
+}
+
+/** Read one page block (anchors included) so it can be restored verbatim on failure. */
+async function readBlock(app: App, notePath: string, index: number): Promise<string | null> {
+	const file = app.vault.getAbstractFileByPath(notePath);
+	if (!(file instanceof TFile)) return null;
+	const content = await app.vault.read(file);
+	const start = content.indexOf(txStart(index));
+	const endTok = content.indexOf(txEnd(index));
+	if (start === -1 || endTok === -1) return null;
+	return content.slice(start, endTok + txEnd(index).length);
+}
+
 /** Build a page block for immediate writing + (if enabled) queue its transcription. */
 function preparePage(
 	settings: BooxSyncSettings,

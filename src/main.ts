@@ -14,7 +14,7 @@ import {
 } from "obsidian";
 import { BooxSyncSettings, DEFAULT_SETTINGS } from "./settings";
 import { importRawWithNotice } from "./importer/import";
-import { importBooxPdfWithNotice } from "./importer/import-pdf";
+import { importBooxPdfWithNotice, retranscribeActiveNote } from "./importer/import-pdf";
 import { FolderWatcher } from "./watcher/folder-watcher";
 import { pdf2macmdApi } from "./transcribe/transcribe-handwriting";
 import { t, setLanguage } from "./i18n";
@@ -48,7 +48,21 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 			},
 		});
 
-		// Right-click any file → import it as a Boox export.
+		// Re-run transcription on the open note in place — e.g. the first attempt
+		// fell back to the OCR draft because the model was unreachable.
+		this.addCommand({
+			id: "retranscribe-active-note",
+			name: t("cmd.retranscribe"),
+			checkCallback: (checking: boolean) => {
+				const file = this.app.workspace.getActiveFile();
+				if (!file || file.extension.toLowerCase() !== "md") return false;
+				if (!checking) void this.retranscribeActive(file);
+				return true;
+			},
+		});
+
+		// Right-click any file → import it as a Boox export; markdown notes also
+		// get a re-transcribe action (re-runs the vision model on an existing note).
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu, file) => {
 				if (!(file instanceof TFile)) return;
@@ -58,6 +72,14 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 						.setIcon("book-open")
 						.onClick(() => void this.importFile(file))
 				);
+				if (file.extension.toLowerCase() === "md") {
+					menu.addItem((item) =>
+						item
+							.setTitle(t("menu.retranscribe"))
+							.setIcon("refresh-cw")
+							.onClick(() => void this.retranscribeActive(file))
+					);
+				}
 			})
 		);
 
@@ -102,6 +124,15 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 		}
 		const raw = await this.app.vault.cachedRead(file);
 		await importRawWithNotice(this.app, this.settings, raw, file.name, this.persistHashes);
+	}
+
+	async retranscribeActive(file: TFile): Promise<void> {
+		const count = await retranscribeActiveNote(this.app, this.settings, file);
+		if (count === 0) {
+			new Notice(t("notice.retxNoBlocks"));
+			return;
+		}
+		new Notice(t("notice.retxStarted", { count }));
 	}
 
 	/** Route a raw file (from the external watcher) by type. */
@@ -168,6 +199,9 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 }
 
 class BooxSyncSettingTab extends PluginSettingTab {
+	/** Collapsed by default; a session-only toggle (never persisted). */
+	private showAdvancedTx = false;
+
 	constructor(app: App, private readonly plugin: OnyxBooxSyncPlugin) {
 		super(app, plugin);
 	}
@@ -256,7 +290,20 @@ class BooxSyncSettingTab extends PluginSettingTab {
 			{ name: t("set.localKey.name"), desc: t("set.localKey.desc"), visible: whenProvider("local"),
 				render: (setting) => this.renderSecret(setting, "localApiKey", "") },
 
+			// Collapsible "Advanced" group — defaults are good, so it stays folded until
+			// the user opts in. showAdvancedTx is session-only; update() re-runs this
+			// builder so the rows below flip visibility with it.
+			{ name: t("set.advanced.name"), desc: t("set.advanced.desc"), searchable: false,
+				render: (setting) => this.renderAdvancedToggle(setting) },
+
+			{ name: t("set.maxEdge.name"), desc: t("set.maxEdge.desc"),
+				visible: () => this.showAdvancedTx,
+				control: { type: "number", key: "transcriptionMaxEdge", min: 512, max: 4096, placeholder: "2048" } },
+			{ name: t("set.suppressThinking.name"), desc: t("set.suppressThinking.desc"),
+				visible: () => this.showAdvancedTx && s.transcriptionProvider === "local",
+				control: { type: "toggle", key: "localSuppressThinking" } },
 			{ name: t("set.txTimeout.name"), desc: t("set.txTimeout.desc"),
+				visible: () => this.showAdvancedTx,
 				control: { type: "number", key: "transcriptionTimeoutSec", min: 30, max: 1800, placeholder: "300" } },
 
 			{ name: t("set.reset.name"), desc: t("set.reset.desc", { count: s.processedHashes.length }),
@@ -301,6 +348,12 @@ class BooxSyncSettingTab extends PluginSettingTab {
 			case "transcriptionTimeoutSec": {
 				const n = Math.round(Number(value));
 				s.transcriptionTimeoutSec = Number.isFinite(n) ? Math.min(1800, Math.max(30, n)) : 300;
+				await this.plugin.saveSettings();
+				return;
+			}
+			case "transcriptionMaxEdge": {
+				const n = Math.round(Number(value));
+				s.transcriptionMaxEdge = Number.isFinite(n) ? Math.min(4096, Math.max(512, n)) : 2048;
 				await this.plugin.saveSettings();
 				return;
 			}
@@ -380,6 +433,16 @@ class BooxSyncSettingTab extends PluginSettingTab {
 				setting.setDesc(t("set.appleVision.noBinary"));
 			}
 		})();
+	}
+
+	/** Expand/collapse the advanced transcription group. Session-only, not persisted. */
+	private renderAdvancedToggle(setting: Setting): void {
+		setting.addToggle((tg) =>
+			tg.setValue(this.showAdvancedTx).onChange((v) => {
+				this.showAdvancedTx = v;
+				this.update();
+			})
+		);
 	}
 
 	/** Clear the import history (content hashes), then refresh the count in the desc. */
