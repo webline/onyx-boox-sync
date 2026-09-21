@@ -199,13 +199,15 @@ function highlightText(runs: TextRun[], quads: number[][]): string {
 
 /** Extract each page's text runs (centre in bottom-left space) via pdf.js. */
 async function pageTextRuns(data: Uint8Array): Promise<TextRun[][]> {
-	const doc = await pdfjs.getDocument({
+	// pdf.js v6 dropped the `isEvalSupported` option (it no longer evals); we only
+	// read text positions with font rendering disabled, so there is nothing to guard.
+	const loadingTask = pdfjs.getDocument({
 		data,
-		isEvalSupported: false,
 		useSystemFonts: false,
 		// Fonts are irrelevant to positions; skip the (blocked) network fetch.
 		disableFontFace: true,
-	}).promise;
+	});
+	const doc = await loadingTask.promise;
 	try {
 		const perPage: TextRun[][] = [];
 		for (let i = 1; i <= doc.numPages; i++) {
@@ -224,7 +226,8 @@ async function pageTextRuns(data: Uint8Array): Promise<TextRun[][]> {
 		}
 		return perPage;
 	} finally {
-		await doc.destroy();
+		// v6: tear down via the loading task; PDFDocumentProxy.destroy() was removed.
+		await loadingTask.destroy();
 	}
 }
 

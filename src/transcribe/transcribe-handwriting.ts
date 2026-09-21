@@ -16,6 +16,7 @@
 import { App, requestUrl } from "obsidian";
 import { BooxSyncSettings } from "../settings";
 import { reflowTranscript } from "./reflow";
+import { missingV1Hint } from "./openai-url";
 
 // Obsidian's requestUrl types `.json` as `any`; these describe the shapes we read
 // from each backend so responses cross into typed code at a single, explicit cast.
@@ -173,6 +174,11 @@ async function transcribeOpenAICompatible(
 	if (!base) throw new Error(`no ${opts.source} server URL configured`);
 	if (!opts.model) throw new Error(`no ${opts.source} model id configured`);
 
+	// A base URL without the OpenAI /v1 segment sends the POST to /chat/completions,
+	// which LM Studio answers with a 200 "Unexpected endpoint" body and Ollama with a
+	// 404 — both surface here as an opaque failure. Flag the likely cause (see helper).
+	const v1Hint = missingV1Hint(base);
+
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if (opts.apiKey) headers["authorization"] = `Bearer ${opts.apiKey}`;
 
@@ -205,13 +211,14 @@ async function transcribeOpenAICompatible(
 	});
 
 	if (response.status !== 200) {
-		throw new Error((response.json as ApiErrorBody)?.error?.message ?? `HTTP ${response.status} from ${base}`);
+		const msg = (response.json as ApiErrorBody)?.error?.message ?? `HTTP ${response.status} from ${base}`;
+		throw new Error(`${msg}${v1Hint}`);
 	}
 	const choice = (response.json as OpenAIResponse)?.choices?.[0];
 	const message = choice?.message ?? {};
 	const content = typeof message.content === "string" ? message.content : "";
 	const reasoning = typeof message.reasoning_content === "string" ? message.reasoning_content : "";
-	if (!content && !reasoning) throw new Error(`unexpected response from ${opts.source}`);
+	if (!content && !reasoning) throw new Error(`unexpected response from ${opts.source}${v1Hint}`);
 
 	const text = extractLocalText(content, reasoning);
 	if (!text) {

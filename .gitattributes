@@ -9,6 +9,7 @@
 # not export-aware. export-ignore is the Git-native mechanism for "don't ship this
 # in the exported/distributed tree", which is exactly the public mirror.
 
+CLAUDE.md               export-ignore
 TODO.md                 export-ignore
 docs/PUBLISHING.md      export-ignore
 docs/pdf-behavior.md    export-ignore
