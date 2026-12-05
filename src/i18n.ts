@@ -34,11 +34,14 @@ const EN = {
 	"notice.txFailed": "Booxidian: transcription failed for {name}.",
 	"notice.retxNoBlocks": "Booxidian: no handwriting to re-transcribe in this note.",
 	"notice.retxStarted": "Booxidian: re-transcribing {count} page(s)…",
+	"notice.merged": "Booxidian: added {count} new highlight(s) to {name}.",
+	"notice.scanDone": "Booxidian: scan finished — {imported} imported, {known} already in the vault, {other} skipped.",
 
 	// skip reasons
 	"reason.alreadyImported": "already imported",
 	"reason.noAnnotations": "no highlights or handwriting found",
 	"reason.noHighlights": "no highlights found",
+	"reason.nothingNew": "no new highlights",
 	"reason.parseError": "parse error: {msg}",
 
 	// generated note content
@@ -54,9 +57,14 @@ const EN = {
 	"note.noPage": "no page",
 
 	// settings — general
-	"set.watchFolder.name": "External watch folder",
+	"set.watchFolder.name": "External watch folders",
 	"set.watchFolder.desc":
-		"Absolute path outside your vault to watch for exports (BooxDrop download folder, mounted device, or a sync folder). Leave empty to disable.",
+		"Absolute path(s) outside your vault to watch for exports (BooxDrop download folder, mounted device, or a sync folder) — one per line. Leave empty to disable.",
+	"set.archive.name": "Move imported files to an archive subfolder",
+	"set.archive.desc":
+		"Once a file from a watch folder is in the vault, move it into a subfolder of that watch folder, so only new files remain. With a two-way sync (e.g. Syncthing) the move also happens on the device.",
+	"set.archiveFolder.name": "Archive subfolder name",
+	"set.archiveFolder.desc": "Created inside each watch folder.",
 	"set.vaultSubfolder.name": "Vault subfolder to watch",
 	"set.vaultSubfolder.desc":
 		"Vault-relative folder to auto-import from (e.g. if you sync exports into the vault). Leave empty to disable.",
@@ -77,6 +85,14 @@ const EN = {
 	"set.oneNote.desc": "On: one note per book with all highlights. Off: one note per book page, in a per-book subfolder.",
 	"set.skipImported.name": "Skip already-imported files",
 	"set.skipImported.desc": "Track imported exports by content hash so re-scanning does not create duplicates.",
+	"set.merge.name": "Merge re-exports into the existing book note",
+	"set.merge.desc":
+		"When a book already has a note, append only highlights it does not contain yet, instead of creating a second note. Existing text is never changed. One-note-per-book mode only.",
+	"set.dataview.name": "Dataview fields",
+	"set.dataview.desc": "Add the book's pages and sections as lists to the note's frontmatter, so Dataview and Bases can query them.",
+	"set.extraFm.name": "Additional frontmatter",
+	"set.extraFm.desc":
+		"Extra frontmatter lines for each book note, e.g. tags: [reading]. Placeholders: {{title}} {{authors}} {{count}} {{imported}}.",
 	"set.template.name": "Highlight template",
 	"set.template.desc":
 		"Placeholders: {{text}} {{note}} {{page}} {{section}} {{title}} {{authors}} {{date}}. Conditionals: {{#note}}…{{/note}}.",
@@ -156,10 +172,13 @@ const DE: Record<Key, string> = {
 	"notice.txFailed": "Booxidian: Transkription fehlgeschlagen für {name}.",
 	"notice.retxNoBlocks": "Booxidian: In dieser Notiz gibt es keine Handschrift zum Neu-Transkribieren.",
 	"notice.retxStarted": "Booxidian: {count} Seite(n) werden neu transkribiert…",
+	"notice.merged": "Booxidian: {count} neue Markierung(en) zu {name} hinzugefügt.",
+	"notice.scanDone": "Booxidian: Scan fertig — {imported} importiert, {known} schon im Vault, {other} übersprungen.",
 
 	"reason.alreadyImported": "bereits importiert",
 	"reason.noAnnotations": "keine Markierungen oder Handschrift gefunden",
 	"reason.noHighlights": "keine Markierungen gefunden",
+	"reason.nothingNew": "keine neuen Markierungen",
 	"reason.parseError": "Parse-Fehler: {msg}",
 
 	"note.pageHeading": "Seite {n}",
@@ -173,9 +192,14 @@ const DE: Record<Key, string> = {
 	"note.ocrDraftBody": "Das Gerät hat nur einen Teil der Handschrift erkannt; gegen das Bild oben prüfen.",
 	"note.noPage": "ohne Seite",
 
-	"set.watchFolder.name": "Externer Überwachungsordner",
+	"set.watchFolder.name": "Externe Überwachungsordner",
 	"set.watchFolder.desc":
-		"Absoluter Pfad außerhalb des Vaults, der auf Exporte überwacht wird (BooxDrop-Download-Ordner, eingebundenes Gerät oder ein Sync-Ordner). Leer lassen zum Deaktivieren.",
+		"Absolute(r) Pfad(e) außerhalb des Vaults, die auf Exporte überwacht werden (BooxDrop-Download-Ordner, eingebundenes Gerät oder ein Sync-Ordner) — einer pro Zeile. Leer lassen zum Deaktivieren.",
+	"set.archive.name": "Importierte Dateien in einen Archiv-Unterordner verschieben",
+	"set.archive.desc":
+		"Sobald eine Datei aus einem Überwachungsordner im Vault ist, wird sie in einen Unterordner dieses Überwachungsordners verschoben, sodass nur Neues übrig bleibt. Bei Zwei-Wege-Sync (z. B. Syncthing) passiert das Verschieben auch auf dem Gerät.",
+	"set.archiveFolder.name": "Name des Archiv-Unterordners",
+	"set.archiveFolder.desc": "Wird in jedem Überwachungsordner angelegt.",
 	"set.vaultSubfolder.name": "Zu überwachender Vault-Unterordner",
 	"set.vaultSubfolder.desc":
 		"Vault-relativer Ordner, aus dem automatisch importiert wird (z. B. wenn du Exporte in den Vault synchronisierst). Leer lassen zum Deaktivieren.",
@@ -199,6 +223,14 @@ const DE: Record<Key, string> = {
 	"set.skipImported.name": "Bereits importierte Dateien überspringen",
 	"set.skipImported.desc":
 		"Importierte Exporte per Inhalts-Hash merken, damit erneutes Scannen keine Duplikate erzeugt.",
+	"set.merge.name": "Neu-Exporte in die vorhandene Buchnotiz übernehmen",
+	"set.merge.desc":
+		"Hat ein Buch schon eine Notiz, werden nur die Markierungen angehängt, die dort noch fehlen, statt eine zweite Notiz anzulegen. Vorhandener Text wird nie verändert. Nur im Modus „Eine Notiz pro Buch“.",
+	"set.dataview.name": "Dataview-Felder",
+	"set.dataview.desc": "Seiten und Abschnitte des Buchs als Listen ins Frontmatter schreiben, damit Dataview und Bases sie abfragen können.",
+	"set.extraFm.name": "Zusätzliches Frontmatter",
+	"set.extraFm.desc":
+		"Zusätzliche Frontmatter-Zeilen für jede Buchnotiz, z. B. tags: [lesen]. Platzhalter: {{title}} {{authors}} {{count}} {{imported}}.",
 	"set.template.name": "Highlight-Vorlage",
 	"set.template.desc":
 		"Platzhalter: {{text}} {{note}} {{page}} {{section}} {{title}} {{authors}} {{date}}. Bedingungen: {{#note}}…{{/note}}.",

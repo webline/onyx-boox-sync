@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/webline/onyx-boox-sync/releases"><img src="https://img.shields.io/github/v/release/webline/onyx-boox-sync?sort=semver" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/platform-desktop-lightgrey" alt="Desktop only">
+  <img src="https://img.shields.io/badge/platform-desktop%20%7C%20mobile-lightgrey" alt="Desktop and mobile">
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 Booxidian is an Obsidian plugin that watches a folder for **Onyx Boox** exports - reading-note highlights, handwriting PDFs, and annotated PDFs - and imports them into your vault automatically, without the manual rename-and-move dance.
 
-Desktop only (it uses Node's filesystem to watch folders outside the vault). The plugin's UI and the notes it writes are available in **English and German** (auto-detected, overridable).
+Runs on desktop and, since 1.3.0, on mobile - including Obsidian on the Boox itself. Watching folders *outside* the vault needs Node's filesystem and is desktop-only; on mobile you import from inside the vault (watched vault subfolder, file menu or command). The plugin's UI and the notes it writes are available in **English and German** (auto-detected, overridable).
 
 
 ## Why this exists
@@ -35,11 +35,11 @@ The Onyx Boox export flow is tedious: tap through the table of contents, export 
 | Boox export | What Booxidian makes of it |
 | --- | --- |
 | 📑 **Reading-note highlights** (`.txt` / `.md`) | Clean highlight notes - one per book, or one per book page in a subfolder. Handles both firmware layouts (V1 and V2). |
-| ✍️ **Handwriting PDFs** | The pen strokes reconstructed to a **lossless SVG** vector, plus an optional **text transcription** (four engines - see below). |
-| 🖍️ **Annotated PDFs** | The PDF copied into the vault + a companion note quoting each highlight verbatim, with `#page=N` deep-links back into the document. |
+| ✍️ **Handwriting PDFs** | The pen strokes reconstructed to a **lossless SVG** vector (one folder per notebook under `handwriting/`), plus an optional **text transcription** (four engines - see below). |
+| 🖍️ **Annotated PDFs** | The PDF copied into the vault + a companion note quoting each highlight verbatim, with `#page=N` deep-links back into the document. This includes **forms and handouts filled in by pen**: Booxidian recognizes the printed page under the ink and keeps it. |
 | 📝 **Plain text notes** | Imported as-is. |
 
-Everything is **deduplicated by content hash**, so re-scanning a folder never creates duplicates.
+Everything is **deduplicated by content hash**, so re-scanning a folder never creates duplicates - and automatic scans stay quiet about files that are already in the vault. A **re-export of a book** that already has a note adds only the new highlights to that note instead of creating a second one.
 
 
 ## Screenshots
@@ -94,7 +94,9 @@ Pick whichever fits you and set it as the **external watch folder**:
 - **Cloud / sync folder** - have the Boox write exports into a Dropbox / iCloud folder that also syncs to the Mac.
 - **USB / mounted device** - watch the mount point directly.
 
-Alternatively, if you sync exports *into* your vault, set a **vault subfolder to watch** instead.
+You can list **several watch folders**, one per line. Optionally, Booxidian **moves each file into an `imported/` subfolder** of its watch folder once it is in the vault, so the folder only ever shows what is new (with a two-way sync such as Syncthing, the move happens on the device too).
+
+Alternatively, if you sync exports *into* your vault, set a **vault subfolder to watch** instead - this also works on mobile.
 
 
 ## Handwriting → text (optional, opt-in)
@@ -106,6 +108,11 @@ Handwriting is always saved as a lossless SVG. On top of that, Booxidian can **t
 - **Apple Vision** - **entirely on-device** on macOS, no API key, nothing leaves your Mac.
 
 Transcription runs in the background so it never stalls the import.
+
+**What the model sees** depends on the page:
+
+- **Notebook pages** - the handwriting alone, cropped to the ink first, so a short note gets the whole pixel budget instead of a mostly blank page.
+- **Annotated documents and forms** - the printed page *with* your marks on it. The transcription then lists each entry next to the question or field it belongs to, and names the option a tick or cross selects (e.g. `- 2.4 How are requests handled?: ☒ by e-mail`). Without the printed context, ticks and short answers are meaningless fragments.
 
 ### Local models: speed, accuracy & reasoning
 
@@ -145,7 +152,7 @@ _Trade-off: Apple Vision is fast, free and private, and excellent for clean hand
 
 **Out of the box, Booxidian makes zero network requests.** Watching folders, parsing exports, and writing notes all happen locally on your machine - nothing is uploaded, and the plugin phones no home. There is no telemetry, no analytics, and no crash reporting.
 
-The **only** thing that ever leaves your machine is optional handwriting transcription, and only when you enable it (off by default) and pick a **cloud** provider. Each request sends one rendered PNG image of the handwriting page, the model id you chose, and your own API key (as the authorization header) - nothing else. One request is made per transcribed page; an idle plugin sends nothing.
+The **only** thing that ever leaves your machine is optional handwriting transcription, and only when you enable it (off by default) and pick a **cloud** provider. Each request sends one rendered PNG image of the page, the model id you chose, and your own API key (as the authorization header) - nothing else. For a notebook page the image shows only your handwriting; for an **annotated document or form it shows the printed page as well**, because that is what the handwriting refers to - keep this in mind before sending confidential documents to a cloud provider, or use a local engine. One request is made per transcribed page; an idle plugin sends nothing.
 
 | Provider | Where the image goes | Data sent |
 | --- | --- | --- |
@@ -185,6 +192,8 @@ Used in the **Highlight template** setting:
 | `{{date}}` | highlight timestamp |
 | `{{#note}}…{{/note}}` | block shown only when a note exists |
 
+**Additional frontmatter** (one setting, applied to every book note) takes book-level placeholders: `{{title}}`, `{{authors}}`, `{{count}}` (number of highlights) and `{{imported}}` (import date), e.g. `tags: [reading]`. With **Dataview fields** on (default), book notes also carry `pages` and `sections` as lists, so Dataview and Bases can query them.
+
 
 ## Development
 
@@ -192,7 +201,7 @@ Used in the **Highlight template** setting:
 npm install
 npm run dev     # watch build → main.js
 npm run build   # type-check + production bundle
-npm test        # parser unit tests
+npm test        # parser, OCR-input and importer tests (fake vault)
 ```
 
 To try it in Obsidian, symlink or copy `main.js`, `manifest.json` and `styles.css`

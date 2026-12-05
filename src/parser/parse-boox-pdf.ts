@@ -8,12 +8,12 @@
  *
  * This module is the environment-neutral router. It runs the injected engine when
  * one is available and falls back to a dependency-free, pure-JS regex parser
- * (raw byte scanning + Node zlib) that recovers `#ONYX-STROKE` handwriting strokes
+ * (raw byte scanning + the web-standard DecompressionStream — no Node zlib, so it
+ * also runs on mobile) that recovers `#ONYX-STROKE` handwriting strokes
  * and the partial on-device OCR text — the path used if the engine fails to load.
  * See docs/boox-pdf-format.md for the format.
  */
 
-import { inflateSync } from "zlib";
 import { BooxPage, BooxPdfDocument, BooxPdfEngine, BooxStroke } from "./boox-pdf-types";
 import { parseStrokeAppearance } from "./stroke-appearance";
 
@@ -24,8 +24,17 @@ function latin1(bytes: Uint8Array): string {
 	return latin1Decoder.decode(bytes);
 }
 
+/**
+ * Inflate a FlateDecode (zlib) stream with the web-standard DecompressionStream,
+ * available in Electron, mobile WebViews and Node ≥ 18 alike.
+ */
+async function inflate(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+	const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate"));
+	return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 /** Inflate the stream body of object `num`. Returns "" if it has none / fails. */
-function inflateObject(bytes: Uint8Array, bin: string, num: number): string {
+async function inflateObject(bytes: Uint8Array, bin: string, num: number): Promise<string> {
 	const objIdx = bin.search(new RegExp(`\\b${num} 0 obj`));
 	if (objIdx === -1) return "";
 	const streamKw = bin.indexOf("stream", objIdx);
@@ -35,9 +44,12 @@ function inflateObject(bytes: Uint8Array, bin: string, num: number): string {
 	// Stream data follows a CR and/or LF after the keyword.
 	if (bytes[start] === 0x0d) start++;
 	if (bytes[start] === 0x0a) start++;
-	const end = bin.indexOf("endstream", start);
+	let end = bin.indexOf("endstream", start);
+	// The EOL before `endstream` is not part of the data; DecompressionStream, unlike
+	// Node's zlib, rejects any trailing bytes after the compressed stream.
+	while (end > start && (bytes[end - 1] === 0x0a || bytes[end - 1] === 0x0d)) end--;
 	try {
-		return latin1Decoder.decode(inflateSync(bytes.slice(start, end)));
+		return latin1Decoder.decode(await inflate(bytes.slice(start, end)));
 	} catch {
 		return "";
 	}
@@ -47,7 +59,7 @@ function inflateObject(bytes: Uint8Array, bin: string, num: number): string {
 // OCR text layer (partial) via /ToUnicode CMaps
 // ---------------------------------------------------------------------------
 
-function toUnicodeMap(bytes: Uint8Array, bin: string, fontObjNum: number): Map<number, string> {
+async function toUnicodeMap(bytes: Uint8Array, bin: string, fontObjNum: number): Promise<Map<number, string>> {
 	const map = new Map<number, string>();
 	const fontIdx = bin.search(new RegExp(`\\b${fontObjNum} 0 obj`));
 	if (fontIdx === -1) return map;
@@ -55,7 +67,7 @@ function toUnicodeMap(bytes: Uint8Array, bin: string, fontObjNum: number): Map<n
 	const tu = dict.match(/\/ToUnicode (\d+) 0 R/);
 	if (!tu) return map;
 
-	const cmap = inflateObject(bytes, bin, +tu[1]);
+	const cmap = await inflateObject(bytes, bin, +tu[1]);
 	if (!cmap) return map;
 
 	const hexToUtf16 = (hex: string): string => {
@@ -82,7 +94,7 @@ function toUnicodeMap(bytes: Uint8Array, bin: string, fontObjNum: number): Map<n
 	return map;
 }
 
-function decodeTextLayer(bytes: Uint8Array, bin: string): string {
+async function decodeTextLayer(bytes: Uint8Array, bin: string): Promise<string> {
 	// Font resource name (/FXF1...) → font object number, from the page resources.
 	const fonts = new Map<string, number>();
 	const fontRefRe = /\/(FXF1\w+)\s+(\d+)\s+0\s+R/g;
@@ -101,13 +113,13 @@ function decodeTextLayer(bytes: Uint8Array, bin: string): string {
 		const num = +om[1];
 		if (seen.has(num)) continue;
 		seen.add(num);
-		const content = inflateObject(bytes, bin, num);
+		const content = await inflateObject(bytes, bin, num);
 		if (!content || !content.includes(" Tj")) continue;
 		const fontName = content.match(/\/(FXF1\w+)/);
 		if (!fontName || !fonts.has(fontName[1])) continue;
 
 		if (!cmapCache.has(fontName[1])) {
-			cmapCache.set(fontName[1], toUnicodeMap(bytes, bin, fonts.get(fontName[1])!));
+			cmapCache.set(fontName[1], await toUnicodeMap(bytes, bin, fonts.get(fontName[1])!));
 		}
 		const cmap = cmapCache.get(fontName[1])!;
 
@@ -138,7 +150,7 @@ export function isBooxPdf(bytes: Uint8Array): boolean {
  * highlights, no `/Ink`, no per-page split (all strokes collapse onto one page).
  * Used only when the pdf.js/pdf-lib engine fails to load.
  */
-export function parseBooxPdfRegex(bytes: Uint8Array): BooxPdfDocument {
+export async function parseBooxPdfRegex(bytes: Uint8Array): Promise<BooxPdfDocument> {
 	const bin = latin1(bytes);
 
 	const mb = bin.match(/\/MediaBox\[\s*[\d.]+\s+[\d.]+\s+([\d.]+)\s+([\d.]+)/);
@@ -156,7 +168,7 @@ export function parseBooxPdfRegex(bytes: Uint8Array): BooxPdfDocument {
 		const num = +a[1];
 		if (seen.has(num)) continue;
 		seen.add(num);
-		const stroke = parseStrokeAppearance(inflateObject(bytes, bin, num));
+		const stroke = parseStrokeAppearance(await inflateObject(bytes, bin, num));
 		if (stroke) strokes.push(stroke);
 	}
 
@@ -165,7 +177,9 @@ export function parseBooxPdfRegex(bytes: Uint8Array): BooxPdfDocument {
 		mediaBox,
 		strokes,
 		highlights: [],
-		recognizedText: decodeTextLayer(bytes, bin),
+		recognizedText: await decodeTextLayer(bytes, bin),
+		// The fallback has no glyph positions, so it cannot tell print from OCR.
+		printedTextChars: 0,
 	};
 	return { pages: [page], pageCount: 1 };
 }

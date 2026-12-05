@@ -68,8 +68,8 @@ export class FolderWatcher {
 
 	start(): { ok: boolean; error?: string } {
 		if (!this.folder) return { ok: false, error: "no folder configured" };
-		if (!fs.existsSync(this.folder)) return { ok: false, error: "folder does not exist" };
 		try {
+			if (!fs.existsSync(this.folder)) return { ok: false, error: "folder does not exist" };
 			this.watcher = fs.watch(this.folder, (_event, fileName) => {
 				if (fileName) this.schedule(fileName.toString());
 			});
@@ -121,6 +121,25 @@ export class FolderWatcher {
 		const entries = await fs.promises.readdir(this.folder);
 		for (const name of entries) {
 			await this.handle(name);
+		}
+	}
+
+	/**
+	 * Move `filePath` (inside this watch folder) into `<folder>/<subfolder>/`. An
+	 * existing file of the same name there gets a numeric suffix rather than being
+	 * overwritten. The subfolder is skipped by scans (directories are ignored).
+	 */
+	async archive(filePath: string, subfolder: string): Promise<void> {
+		const dir = path.join(this.folder, subfolder);
+		await fs.promises.mkdir(dir, { recursive: true });
+		const ext = path.extname(filePath);
+		const stem = path.basename(filePath, ext);
+		for (let i = 0; ; i++) {
+			const target = path.join(dir, i === 0 ? `${stem}${ext}` : `${stem} ${i}${ext}`);
+			if (fs.existsSync(target)) continue;
+			await fs.promises.rename(filePath, target);
+			this.seen.delete(path.basename(filePath));
+			return;
 		}
 	}
 

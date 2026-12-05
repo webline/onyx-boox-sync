@@ -1,10 +1,10 @@
 {
 	"id": "onyx-boox-sync",
 	"name": "Booxidian",
-	"version": "1.2.1",
+	"version": "1.3.0",
 	"minAppVersion": "1.13.0",
-	"description": "Watches a folder for Onyx Boox annotation exports and imports highlights and notes into your vault. Desktop only.",
+	"description": "Imports Onyx Boox exports into your vault: reading highlights, handwriting and annotated PDFs, with optional handwriting transcription. Watches folders on desktop.",
 	"author": "Detlef Beyer",
 	"authorUrl": "https://www.ready-made.de/",
-	"isDesktopOnly": true
+	"isDesktopOnly": false
 }

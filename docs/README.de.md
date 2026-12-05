@@ -16,7 +16,7 @@
 
 Booxidian ist ein Obsidian-Plugin, das einen Ordner auf **Onyx-Boox**-Exporte überwacht - Lesenotiz-Markierungen, Handschrift-PDFs und annotierte PDFs - und sie automatisch in deinen Vault importiert, ohne das manuelle Umbenennen und Verschieben.
 
-Nur Desktop (nutzt Nodes Dateisystem, um Ordner außerhalb des Vaults zu überwachen). Die Oberfläche des Plugins und die erzeugten Notizen gibt es auf **Deutsch und Englisch** (automatisch erkannt, überschreibbar).
+Läuft auf dem Desktop und seit 1.3.0 auch mobil - einschließlich Obsidian auf dem Boox selbst. Ordner *außerhalb* des Vaults zu überwachen braucht Nodes Dateisystem und bleibt dem Desktop vorbehalten; mobil importierst du aus dem Vault heraus (überwachter Vault-Unterordner, Dateimenü oder Befehl). Die Oberfläche des Plugins und die erzeugten Notizen gibt es auf **Deutsch und Englisch** (automatisch erkannt, überschreibbar).
 
 
 ## Warum es das gibt
@@ -29,11 +29,11 @@ Der Onyx-Boox-Exportweg ist mühsam: durchs Inhaltsverzeichnis tippen, in den lo
 | Boox-Export | Was Booxidian daraus macht |
 | --- | --- |
 | 📑 **Lesenotiz-Markierungen** (`.txt` / `.md`) | Saubere Markierungs-Notizen - eine pro Buch oder eine pro Buchseite in einem Unterordner. Beide Firmware-Layouts (V1 und V2). |
-| ✍️ **Handschrift-PDFs** | Die Stiftstriche als **verlustfreies SVG** rekonstruiert, plus optionale **Text-Transkription** (vier Engines - siehe unten). |
-| 🖍️ **Annotierte PDFs** | Das PDF in den Vault kopiert + eine Begleitnotiz, die jede Markierung wortgenau zitiert, mit `#page=N`-Deeplinks zurück ins Dokument. |
+| ✍️ **Handschrift-PDFs** | Die Stiftstriche als **verlustfreies SVG** rekonstruiert (ein Ordner pro Notizbuch unter `handwriting/`), plus optionale **Text-Transkription** (vier Engines - siehe unten). |
+| 🖍️ **Annotierte PDFs** | Das PDF in den Vault kopiert + eine Begleitnotiz, die jede Markierung wortgenau zitiert, mit `#page=N`-Deeplinks zurück ins Dokument. Das gilt auch für **per Stift ausgefüllte Formulare und Handouts**: Booxidian erkennt die gedruckte Seite unter der Tinte und behält sie. |
 | 📝 **Reine Textnotizen** | Werden unverändert importiert. |
 
-Alles wird **per Content-Hash dedupliziert**, ein erneuter Scan erzeugt also nie Duplikate.
+Alles wird **per Content-Hash dedupliziert**, ein erneuter Scan erzeugt also nie Duplikate - und automatische Scans schweigen zu Dateien, die schon im Vault sind. Ein **erneuter Export eines Buchs**, das schon eine Notiz hat, ergänzt dort nur die neuen Markierungen, statt eine zweite Notiz anzulegen.
 
 
 ## Screenshots
@@ -88,7 +88,9 @@ Nimm, was zu dir passt, und setze es als **externen Überwachungsordner**:
 - **Cloud-/Sync-Ordner** - den Boox in einen Dropbox-/iCloud-Ordner schreiben lassen, der ebenfalls auf den Mac synchronisiert.
 - **USB / eingebundenes Gerät** - den Mountpunkt direkt überwachen.
 
-Alternativ, wenn du Exporte *in* deinen Vault synchronisierst, setze stattdessen einen **zu überwachenden Vault-Unterordner**.
+Du kannst **mehrere Überwachungsordner** angeben, einen pro Zeile. Auf Wunsch **verschiebt Booxidian jede Datei in einen Unterordner `imported/`** ihres Überwachungsordners, sobald sie im Vault ist - so zeigt der Ordner immer nur Neues (bei Zwei-Wege-Sync wie Syncthing passiert das Verschieben auch auf dem Gerät).
+
+Alternativ, wenn du Exporte *in* deinen Vault synchronisierst, setze stattdessen einen **zu überwachenden Vault-Unterordner** - das funktioniert auch mobil.
 
 
 ## Handschrift → Text (optional, opt-in)
@@ -100,6 +102,11 @@ Handschrift wird immer als verlustfreies SVG gesichert. Darüber hinaus kann Boo
 - **Apple Vision** - **komplett on-device** auf macOS, kein API-Key, nichts verlässt deinen Mac.
 
 Die Transkription läuft im Hintergrund und blockiert den Import nie.
+
+**Was das Modell zu sehen bekommt**, hängt von der Seite ab:
+
+- **Notizbuchseiten** - nur die Handschrift, vorher auf die Tinte zugeschnitten, damit eine kurze Notiz das ganze Pixelbudget bekommt statt einer fast leeren Seite.
+- **Annotierte Dokumente und Formulare** - die gedruckte Seite *mit* deinen Markierungen. Die Transkription listet dann jeden Eintrag neben der Frage oder dem Feld, zu dem er gehört, und nennt die Option, die ein Haken oder Kreuz auswählt (z. B. `- 2.4 Wie laufen Anfragen?: ☒ per E-Mail`). Ohne den gedruckten Kontext sind Kreuze und kurze Antworten bedeutungslose Fragmente.
 
 ### Lokale Modelle: Tempo, Genauigkeit & Reasoning
 
@@ -139,7 +146,7 @@ _Abwägung: Apple Vision ist schnell, kostenlos und privat und exzellent bei sau
 
 **Von Haus aus stellt Booxidian keine einzige Netzwerkanfrage.** Ordner überwachen, Exporte parsen und Notizen schreiben passiert alles lokal auf deiner Maschine - nichts wird hochgeladen, das Plugin funkt nirgends nach Hause. Kein Telemetrie, keine Analytics, keine Absturzberichte.
 
-Das **Einzige**, was deine Maschine je verlässt, ist die optionale Handschrift-Transkription, und auch nur, wenn du sie aktivierst (standardmäßig aus) und einen **Cloud**-Anbieter wählst. Jede Anfrage sendet ein gerendertes PNG der Handschriftseite, die von dir gewählte Modell-ID und deinen eigenen API-Key (als Authorization-Header) - sonst nichts. Es wird eine Anfrage pro transkribierter Seite gestellt; ein untätiges Plugin sendet nichts.
+Das **Einzige**, was deine Maschine je verlässt, ist die optionale Handschrift-Transkription, und auch nur, wenn du sie aktivierst (standardmäßig aus) und einen **Cloud**-Anbieter wählst. Jede Anfrage sendet ein gerendertes PNG der Seite, die von dir gewählte Modell-ID und deinen eigenen API-Key (als Authorization-Header) - sonst nichts. Bei einer Notizbuchseite zeigt das Bild nur deine Handschrift; bei einem **annotierten Dokument oder Formular zeigt es auch die gedruckte Seite**, weil sich die Handschrift darauf bezieht - denk daran, bevor du vertrauliche Dokumente an einen Cloud-Anbieter schickst, oder nimm eine lokale Engine. Es wird eine Anfrage pro transkribierter Seite gestellt; ein untätiges Plugin sendet nichts.
 
 | Anbieter | Wohin das Bild geht | Gesendete Daten |
 | --- | --- | --- |
@@ -179,6 +186,8 @@ Verwendet in der Einstellung **Highlight-Template**:
 | `{{date}}` | Zeitstempel der Markierung |
 | `{{#note}}…{{/note}}` | Block, der nur bei vorhandener Anmerkung erscheint |
 
+**Zusätzliches Frontmatter** (eine Einstellung, gilt für jede Buchnotiz) kennt Buch-Platzhalter: `{{title}}`, `{{authors}}`, `{{count}}` (Zahl der Markierungen) und `{{imported}}` (Importdatum), z. B. `tags: [lesen]`. Mit **Dataview-Feldern** (Standard: an) tragen Buchnotizen außerdem `pages` und `sections` als Listen, die Dataview und Bases abfragen können.
+
 
 ## Entwicklung
 
@@ -186,7 +195,7 @@ Verwendet in der Einstellung **Highlight-Template**:
 npm install
 npm run dev     # Watch-Build → main.js
 npm run build   # Typecheck + Production-Bundle
-npm test        # Parser-Unit-Tests
+npm test        # Parser-, OCR-Eingabe- und Importer-Tests (Fake-Vault)
 ```
 
 

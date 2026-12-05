@@ -6,23 +6,38 @@
 import {
 	App,
 	Notice,
+	Platform,
 	Plugin,
 	PluginSettingTab,
 	Setting,
 	SettingDefinitionItem,
 	TFile,
 } from "obsidian";
-import { BooxSyncSettings, DEFAULT_SETTINGS } from "./settings";
-import { importRawWithNotice } from "./importer/import";
+import { BooxSyncSettings, DEFAULT_SETTINGS, watchFolders } from "./settings";
+import { ImportResult, importRawWithNotice } from "./importer/import";
 import { importBooxPdfWithNotice, retranscribeActiveNote } from "./importer/import-pdf";
-import { FolderWatcher } from "./watcher/folder-watcher";
+// Type-only: the watcher pulls in Node's fs, which Obsidian mobile does not have, so
+// the module itself is loaded on demand (desktop only) — see loadWatcherModule().
+import type { FolderWatcher } from "./watcher/folder-watcher";
 import { pdf2macmdApi } from "./transcribe/transcribe-handwriting";
 import { t, setLanguage } from "./i18n";
 import { LOGO_DATA_URI } from "./logo";
 
+/**
+ * External folders need Node's fs: desktop app only. `isMobile` is checked as well
+ * because Obsidian's mobile emulation keeps `isDesktopApp` true while stubbing fs.
+ */
+const canWatchFolders = (): boolean => Platform.isDesktopApp && !Platform.isMobile;
+
+/** Load the fs-based watcher module; null on mobile, where Node's fs does not exist. */
+async function loadWatcherModule(): Promise<typeof import("./watcher/folder-watcher") | null> {
+	if (!canWatchFolders()) return null;
+	return import("./watcher/folder-watcher");
+}
+
 export default class OnyxBooxSyncPlugin extends Plugin {
 	settings!: BooxSyncSettings;
-	private watcher: FolderWatcher | null = null;
+	private watchers: FolderWatcher[] = [];
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -97,12 +112,16 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 
 		// Start the external folder watcher after the workspace is ready, so an
 		// initial scan doesn't race Obsidian's own start-up file indexing.
-		this.app.workspace.onLayoutReady(() => this.startWatcher());
+		this.app.workspace.onLayoutReady(() => void this.startWatcher());
 	}
 
 	onunload(): void {
-		this.watcher?.stop();
-		this.watcher = null;
+		this.stopWatchers();
+	}
+
+	private stopWatchers(): void {
+		for (const w of this.watchers) w.stop();
+		this.watchers = [];
 	}
 
 	private isInVaultWatchFolder(file: TFile): boolean {
@@ -116,14 +135,26 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 		await this.saveSettings();
 	};
 
-	async importFile(file: TFile, _silentIfSkipped = false): Promise<void> {
+	/**
+	 * Import a vault file. `quietIfAlreadyImported` is true for the automatic
+	 * vault-subfolder path and false for the manual command / file menu.
+	 */
+	async importFile(file: TFile, quietIfAlreadyImported = false): Promise<void> {
 		if (file.extension.toLowerCase() === "pdf") {
 			const bytes = new Uint8Array(await this.app.vault.readBinary(file));
-			await importBooxPdfWithNotice(this.app, this.settings, bytes, file.name, this.persistHashes, this.manifest.dir);
+			await importBooxPdfWithNotice(
+				this.app,
+				this.settings,
+				bytes,
+				file.name,
+				this.persistHashes,
+				this.manifest.dir,
+				quietIfAlreadyImported
+			);
 			return;
 		}
 		const raw = await this.app.vault.cachedRead(file);
-		await importRawWithNotice(this.app, this.settings, raw, file.name, this.persistHashes);
+		await importRawWithNotice(this.app, this.settings, raw, file.name, this.persistHashes, quietIfAlreadyImported);
 	}
 
 	async retranscribeActive(file: TFile): Promise<void> {
@@ -135,56 +166,98 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 		new Notice(t("notice.retxStarted", { count }));
 	}
 
-	/** Route a raw file (from the external watcher) by type. */
-	private async importBuffer(filePath: string, content: Uint8Array): Promise<void> {
+	/**
+	 * Route a raw file from an external watch folder by type. Always an automatic
+	 * path, so a file that is already in the vault is skipped without a notice.
+	 * With archiving on, a file that is now in the vault leaves the watch folder.
+	 */
+	private async importBuffer(watcher: FolderWatcher, filePath: string, content: Uint8Array): Promise<ImportResult> {
 		const name = filePath.split("/").pop() ?? filePath;
-		if (name.toLowerCase().endsWith(".pdf")) {
-			await importBooxPdfWithNotice(this.app, this.settings, new Uint8Array(content), name, this.persistHashes, this.manifest.dir);
-		} else {
-			await importRawWithNotice(this.app, this.settings, new TextDecoder().decode(content), name, this.persistHashes);
-		}
-	}
+		const result = name.toLowerCase().endsWith(".pdf")
+			? await importBooxPdfWithNotice(
+					this.app,
+					this.settings,
+					new Uint8Array(content),
+					name,
+					this.persistHashes,
+					this.manifest.dir,
+					true
+				)
+			: await importRawWithNotice(
+					this.app,
+					this.settings,
+					new TextDecoder().decode(content),
+					name,
+					this.persistHashes,
+					true
+				);
 
-	startWatcher(): void {
-		this.watcher?.stop();
-		this.watcher = null;
-
-		const folder = this.settings.watchFolderPath.trim();
-		if (!folder) return;
-
-		this.watcher = new FolderWatcher(
-			folder,
-			this.settings.watchedExtensions,
-			async (filePath, content) => {
-				if (!this.settings.autoImport) return;
-				await this.importBuffer(filePath, content);
+		const inVault =
+			!result.skipped || !!result.merged || result.code === "alreadyImported" || result.code === "nothingNew";
+		if (this.settings.archiveAfterImport && inVault) {
+			try {
+				await watcher.archive(filePath, this.settings.archiveSubfolder);
+			} catch (e) {
+				console.error(`Boox: could not archive ${filePath}`, e);
 			}
-		);
-
-		const started = this.watcher.start();
-		if (!started.ok) {
-			new Notice(t("notice.watchInactive", { error: started.error ?? "" }));
-			this.watcher = null;
-			return;
 		}
-		// Polling fallback for deliveries fs.watch misses (e.g. Syncthing).
-		this.watcher.startPolling(Math.max(0, this.settings.pollIntervalSeconds) * 1000);
+		return result;
 	}
 
+	async startWatcher(): Promise<void> {
+		this.stopWatchers();
+
+		const folders = watchFolders(this.settings);
+		if (folders.length === 0) return;
+		const mod = await loadWatcherModule();
+		if (!mod) return;
+
+		for (const folder of folders) {
+			const watcher: FolderWatcher = new mod.FolderWatcher(
+				folder,
+				this.settings.watchedExtensions,
+				async (filePath, content) => {
+					if (!this.settings.autoImport) return;
+					await this.importBuffer(watcher, filePath, content);
+				}
+			);
+			const started = watcher.start();
+			if (!started.ok) {
+				new Notice(t("notice.watchInactive", { error: `${folder}: ${started.error ?? ""}` }));
+				continue;
+			}
+			// Polling fallback for deliveries fs.watch misses (e.g. Syncthing).
+			watcher.startPolling(Math.max(0, this.settings.pollIntervalSeconds) * 1000);
+			this.watchers.push(watcher);
+		}
+	}
+
+	/** Manual scan of every watch folder, closed by one summary instead of a notice per file. */
 	async scanWatchFolder(): Promise<void> {
-		const folder = this.settings.watchFolderPath.trim();
-		if (!folder) {
+		const folders = watchFolders(this.settings);
+		const mod = await loadWatcherModule();
+		if (folders.length === 0 || !mod) {
 			new Notice(t("notice.noWatchFolder"));
 			return;
 		}
-		if (!this.watcher) this.startWatcher();
-		const scanner = new FolderWatcher(
-			folder,
-			this.settings.watchedExtensions,
-			async (filePath, content) => this.importBuffer(filePath, content)
-		);
+		if (this.watchers.length === 0) await this.startWatcher();
+
 		new Notice(t("notice.scanning"));
-		await scanner.scanExisting();
+		const tally = { imported: 0, known: 0, other: 0 };
+		for (const folder of folders) {
+			const scanner: FolderWatcher = new mod.FolderWatcher(
+				folder,
+				this.settings.watchedExtensions,
+				async (filePath, content) => {
+					const r = await this.importBuffer(scanner, filePath, content);
+					if (!r.skipped) tally.imported++;
+					else if (r.code === "alreadyImported" || r.code === "nothingNew") tally.known++;
+					else tally.other++;
+				}
+			);
+			await scanner.scanExisting();
+		}
+		new Notice(t("notice.scanDone", tally));
 	}
 
 	async loadSettings(): Promise<void> {
@@ -216,6 +289,8 @@ class BooxSyncSettingTab extends PluginSettingTab {
 		const s = this.plugin.settings;
 		const whenProvider = (p: BooxSyncSettings["transcriptionProvider"]) => () =>
 			s.transcriptionProvider === p;
+		// External folders need Node's fs — desktop only.
+		const desktop = canWatchFolders;
 
 		const providerOptions: Record<string, string> = {
 			anthropic: t("set.provider.anthropic"),
@@ -235,13 +310,18 @@ class BooxSyncSettingTab extends PluginSettingTab {
 			{ name: t("set.language.name"), desc: t("set.language.desc"),
 				control: { type: "dropdown", key: "language",
 					options: { auto: t("set.language.auto"), de: "Deutsch", en: "English" } } },
-			{ name: t("set.watchFolder.name"), desc: t("set.watchFolder.desc"),
-				control: { type: "text", key: "watchFolderPath", placeholder: "/Users/you/BooxDrop" } },
+			{ name: t("set.watchFolder.name"), desc: t("set.watchFolder.desc"), visible: desktop,
+				control: { type: "textarea", key: "watchFolderPath", rows: 2, placeholder: "/Users/you/BooxDrop" } },
+			{ name: t("set.archive.name"), desc: t("set.archive.desc"), visible: desktop,
+				control: { type: "toggle", key: "archiveAfterImport" } },
+			{ name: t("set.archiveFolder.name"), desc: t("set.archiveFolder.desc"),
+				visible: () => canWatchFolders() && s.archiveAfterImport,
+				control: { type: "text", key: "archiveSubfolder", placeholder: "imported" } },
 			{ name: t("set.vaultSubfolder.name"), desc: t("set.vaultSubfolder.desc"),
 				control: { type: "text", key: "watchVaultSubfolder", placeholder: "Inbox/Boox" } },
 			{ name: t("set.autoImport.name"), desc: t("set.autoImport.desc"),
 				control: { type: "toggle", key: "autoImport" } },
-			{ name: t("set.pollInterval.name"), desc: t("set.pollInterval.desc"),
+			{ name: t("set.pollInterval.name"), desc: t("set.pollInterval.desc"), visible: desktop,
 				control: { type: "number", key: "pollIntervalSeconds", min: 0, placeholder: "60" } },
 			{ name: t("set.importFolder.name"), desc: t("set.importFolder.desc"),
 				control: { type: "text", key: "importFolder", placeholder: "Boox" } },
@@ -251,6 +331,12 @@ class BooxSyncSettingTab extends PluginSettingTab {
 				control: { type: "toggle", key: "importPlainTextNotes" } },
 			{ name: t("set.oneNote.name"), desc: t("set.oneNote.desc"),
 				control: { type: "toggle", key: "oneNotePerBook" } },
+			{ name: t("set.merge.name"), desc: t("set.merge.desc"), visible: () => s.oneNotePerBook,
+				control: { type: "toggle", key: "mergeIntoExistingNote" } },
+			{ name: t("set.dataview.name"), desc: t("set.dataview.desc"),
+				control: { type: "toggle", key: "dataviewFields" } },
+			{ name: t("set.extraFm.name"), desc: t("set.extraFm.desc"),
+				control: { type: "textarea", key: "extraFrontmatter", rows: 3, placeholder: "tags: [reading]" } },
 			{ name: t("set.skipImported.name"), desc: t("set.skipImported.desc"),
 				control: { type: "toggle", key: "skipAlreadyImported" } },
 			{ name: t("set.template.name"), desc: t("set.template.desc"),
@@ -331,15 +417,26 @@ class BooxSyncSettingTab extends PluginSettingTab {
 			case "watchFolderPath":
 				s.watchFolderPath = String(value).trim();
 				await this.plugin.saveSettings();
-				this.plugin.startWatcher();
+				await this.plugin.startWatcher();
 				return;
 			case "pollIntervalSeconds": {
 				const n = Number(value);
 				s.pollIntervalSeconds = Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
 				await this.plugin.saveSettings();
-				this.plugin.startWatcher();
+				await this.plugin.startWatcher();
 				return;
 			}
+			case "archiveAfterImport":
+			case "oneNotePerBook":
+				(s as unknown as Record<string, unknown>)[key] = value;
+				await this.plugin.saveSettings();
+				this.update(); // dependent rows appear/disappear
+				return;
+			case "archiveSubfolder":
+				// A single folder name; separators would escape the watch folder.
+				s.archiveSubfolder = String(value).replace(/[\\/:]+/g, "").trim() || "imported";
+				await this.plugin.saveSettings();
+				return;
 			case "transcriptionProvider":
 				s.transcriptionProvider = value as BooxSyncSettings["transcriptionProvider"];
 				await this.plugin.saveSettings();

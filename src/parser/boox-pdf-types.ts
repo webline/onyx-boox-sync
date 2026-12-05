@@ -50,6 +50,13 @@ export interface BooxPage {
 	highlights: BooxPdfHighlight[];
 	/** The page's embedded text layer (partial on-device OCR for notepads). */
 	recognizedText: string;
+	/**
+	 * Non-whitespace characters of text that does NOT sit on the handwriting — i.e.
+	 * printed page content (a form, handout, book page) rather than the device's OCR
+	 * of the strokes, which the notepad export lays directly over them. 0 when the
+	 * engine cannot tell (regex fallback). Drives the notepad-vs-document decision.
+	 */
+	printedTextChars: number;
 }
 
 /** A parsed BOOX PDF: one entry per page. */

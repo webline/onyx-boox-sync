@@ -7,9 +7,15 @@
  *   - Type 1 "notepad" — only #ONYX-STROKE handwriting, no highlights. One note
  *     with the handwriting as SVG per page + transcription; the PDF is a throwaway
  *     container and is NOT copied into the vault.
- *   - Type 2 "annotated document" — carries /Highlight annotations. The PDF is the
- *     source: it is copied into the vault and a companion note links back into it
- *     with #page=N deep-links, quoting each highlight as real (searchable) text.
+ *   - Type 2 "annotated document" — a printed page that was marked up: it carries
+ *     /Highlight annotations, or pen strokes on top of printed text (a filled-in form).
+ *     The PDF is the source: it is copied into the vault and a companion note links
+ *     back into it with #page=N deep-links, quoting each highlight as real
+ *     (searchable) text. Its handwriting is transcribed from the rendered page, so the
+ *     model sees what each mark refers to. See src/parser/classify.ts.
+ *
+ * Handwriting SVGs go to `<import folder>/handwriting/<document>/`, one folder per
+ * source, so a multi-page notepad does not scatter its pages among everything else.
  *
  * Transcription (opt-in, vision model) runs in the BACKGROUND: the note + SVG are
  * written immediately with a placeholder per page, and each page's transcript is
@@ -21,15 +27,24 @@
  */
 
 import { App, Notice, TFile } from "obsidian";
-import { basename } from "path";
 import { BooxSyncSettings } from "../settings";
 import { BooxPage } from "../parser/boox-pdf-types";
 import { parseBooxPdf } from "../parser/parse-boox-pdf";
+import { classifyBooxPdf, isPrintedPage } from "../parser/classify";
 import { loadPdfEngine } from "../parser/load-pdf-engine";
 import { renderStrokesSvg } from "./render-svg";
-import { ensureFolder, writeUnique, writeUniqueBinary, hashContent, ImportResult } from "./import";
+import {
+	ensureFolder,
+	writeUnique,
+	writeUniqueBinary,
+	hashContent,
+	ImportResult,
+	fileNameOf,
+	reportImport,
+	skip,
+} from "./import";
 import { sanitizeFileName } from "./render-note";
-import { transcribeHandwriting, transcriptionModelLabel } from "../transcribe/transcribe-handwriting";
+import { TxSource, transcribeHandwriting, transcriptionModelLabel } from "../transcribe/transcribe-handwriting";
 import { t } from "../i18n";
 
 /** Strip a file extension and the Boox non-breaking space from a display name. */
@@ -98,8 +113,7 @@ async function patchPage(app: App, notePath: string, index: number, block: strin
 
 interface TxJob {
 	index: number;
-	svg: string;
-	mediaBox: { width: number; height: number };
+	source: TxSource;
 	svgFileName: string;
 	recognizedText?: string;
 }
@@ -113,7 +127,7 @@ function scheduleTranscription(app: App, settings: BooxSyncSettings, notePath: s
 		let anyOk = false;
 		for (const job of jobs) {
 			try {
-				const transcript = await transcribeHandwriting(job.svg, job.mediaBox, settings, app);
+				const transcript = await transcribeHandwriting(job.source, settings, app);
 				await patchPage(
 					app,
 					notePath,
@@ -134,7 +148,7 @@ function scheduleTranscription(app: App, settings: BooxSyncSettings, notePath: s
 				);
 			}
 		}
-		new Notice(t(anyOk ? "notice.txDone" : "notice.txFailed", { name: basename(notePath) }));
+		new Notice(t(anyOk ? "notice.txDone" : "notice.txFailed", { name: fileNameOf(notePath) }));
 	})();
 }
 
@@ -144,18 +158,33 @@ function scheduleTranscription(app: App, settings: BooxSyncSettings, notePath: s
 
 interface RetxJob {
 	index: number;
-	svg: string;
-	mediaBox: { width: number; height: number };
+	source: TxSource;
 	svgFileName: string;
 }
 
 /**
+ * The source PDF an annotated-document note links to in its `pdf:` frontmatter, or
+ * null (notepads keep no PDF; the user may also have moved or deleted it).
+ */
+async function linkedPdf(app: App, file: TFile): Promise<Uint8Array | null> {
+	const fm = app.metadataCache.getFileCache(file)?.frontmatter as Record<string, unknown> | undefined;
+	const raw = typeof fm?.pdf === "string" ? fm.pdf : "";
+	const link = raw.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim();
+	if (!link) return null;
+	const pdf = app.metadataCache.getFirstLinkpathDest(link, file.path);
+	if (!(pdf instanceof TFile)) return null;
+	return new Uint8Array(await app.vault.readBinary(pdf));
+}
+
+/**
  * Rebuild the transcription jobs from an existing note. Each page's block still
- * embeds its SVG, so we can re-run the vision model straight from the vault —
- * the throwaway source PDF (discarded for handwriting notepads) is not needed.
+ * embeds its SVG, so a notepad can be re-run straight from the vault — its throwaway
+ * source PDF is not needed. An annotated-document note links its copied PDF, so its
+ * pages are re-rendered with the printed context, exactly as on import.
  */
 async function collectRetxJobs(app: App, file: TFile): Promise<RetxJob[]> {
 	const content = await app.vault.read(file);
+	const pdf = await linkedPdf(app, file);
 	const jobs: RetxJob[] = [];
 	const seen = new Set<number>();
 	const re = /%%boox-tx:(\d+)%%/g;
@@ -178,10 +207,10 @@ async function collectRetxJobs(app: App, file: TFile): Promise<RetxJob[]> {
 		const svg = await app.vault.read(svgFile);
 		const vb = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
 		if (!vb) continue;
+		const mediaBox = { width: Number(vb[1]), height: Number(vb[2]) };
 		jobs.push({
 			index,
-			svg,
-			mediaBox: { width: Number(vb[1]), height: Number(vb[2]) },
+			source: pdf ? { kind: "page", pdf, pageIndex: index, svg, mediaBox } : { kind: "ink", svg, mediaBox },
 			svgFileName: svgFile.name,
 		});
 	}
@@ -210,7 +239,7 @@ export async function retranscribeActiveNote(
 			const original = await readBlock(app, notePath, job.index);
 			await patchPage(app, notePath, job.index, pageBlock(job.index, job.svgFileName, { pending: true }));
 			try {
-				const transcript = await transcribeHandwriting(job.svg, job.mediaBox, settings, app);
+				const transcript = await transcribeHandwriting(job.source, settings, app);
 				await patchPage(
 					app,
 					notePath,
@@ -229,7 +258,7 @@ export async function retranscribeActiveNote(
 					);
 			}
 		}
-		new Notice(t(anyOk ? "notice.txDone" : "notice.txFailed", { name: basename(notePath) }));
+		new Notice(t(anyOk ? "notice.txDone" : "notice.txFailed", { name: fileNameOf(notePath) }));
 	})();
 	return jobs.length;
 }
@@ -245,25 +274,34 @@ async function readBlock(app: App, notePath: string, index: number): Promise<str
 	return content.slice(start, endTok + txEnd(index).length);
 }
 
-/** Build a page block for immediate writing + (if enabled) queue its transcription. */
+/**
+ * Build a page block for immediate writing + (if enabled) queue its transcription.
+ * `pdf` is the source document for an annotated-document page: then the page is
+ * transcribed from its rendering, and its text layer is NOT offered as an "OCR draft
+ * of the handwriting" — on a printed page that layer is the print, not the ink.
+ */
 function preparePage(
 	settings: BooxSyncSettings,
 	page: BooxPage,
 	svg: string,
 	svgFileName: string,
-	jobs: TxJob[]
+	jobs: TxJob[],
+	pdf?: Uint8Array
 ): string {
+	const draft = pdf || isPrintedPage(page) ? undefined : page.recognizedText || undefined;
 	if (settings.transcribeHandwriting) {
-		jobs.push({
-			index: page.index,
-			svg,
-			mediaBox: page.mediaBox,
-			svgFileName,
-			recognizedText: page.recognizedText || undefined,
-		});
+		const source: TxSource = pdf
+			? { kind: "page", pdf, pageIndex: page.index, svg, mediaBox: page.mediaBox }
+			: { kind: "ink", svg, mediaBox: page.mediaBox };
+		jobs.push({ index: page.index, source, svgFileName, recognizedText: draft });
 		return pageBlock(page.index, svgFileName, { pending: true });
 	}
-	return pageBlock(page.index, svgFileName, { recognizedText: page.recognizedText || undefined });
+	return pageBlock(page.index, svgFileName, { recognizedText: draft });
+}
+
+/** Per-source SVG folder: `<import folder>/handwriting/<document>`. */
+function svgFolderFor(settings: BooxSyncSettings, base: string): string {
+	return `${settings.importFolder}/handwriting/${base}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +316,7 @@ async function importNotepad(
 	sourceLabel: string,
 	pageCount: number
 ): Promise<string[]> {
-	const svgFolder = `${settings.importFolder}/handwriting`;
+	const svgFolder = svgFolderFor(settings, base);
 	await ensureFolder(app, svgFolder);
 
 	const multi = inkPages.length > 1;
@@ -291,7 +329,7 @@ async function importNotepad(
 		const svgPath = await writeUnique(app, svgFolder, multi ? `${base}-p${page.index + 1}` : base, svg, "svg");
 		created.push(svgPath);
 		if (multi) body.push(`## ${t("note.pageHeading", { n: page.index + 1 })}`, "");
-		body.push(preparePage(settings, page, svg, basename(svgPath), jobs), "");
+		body.push(preparePage(settings, page, svg, fileNameOf(svgPath), jobs), "");
 	}
 
 	const fm = [
@@ -327,10 +365,10 @@ async function importAnnotatedDocument(
 	// Copy the source PDF into the vault so the deep-links resolve.
 	await ensureFolder(app, settings.pdfAttachmentFolder);
 	const pdfPath = await writeUniqueBinary(app, settings.pdfAttachmentFolder, base, bytes.slice().buffer, "pdf");
-	const pdfName = basename(pdfPath);
+	const pdfName = fileNameOf(pdfPath);
 	const created: string[] = [pdfPath];
 
-	const svgFolder = `${settings.importFolder}/handwriting`;
+	const svgFolder = svgFolderFor(settings, base);
 	if (annotatedPages.some((p) => p.strokes.length > 0)) await ensureFolder(app, svgFolder);
 
 	const highlightCount = annotatedPages.reduce((n, p) => n + p.highlights.length, 0);
@@ -345,17 +383,16 @@ async function importAnnotatedDocument(
 		for (const h of page.highlights) {
 			body.push(...h.text.split("\n").map((l) => `> ${l}`), "");
 		}
-		if (page.highlights.length > 0) {
-			// Native Obsidian PDF page deep-link — jumps to the page in the copied PDF.
-			body.push(`[[${pdfName}#page=${n}|${t("note.pdfLink", { n })}]]`, "");
-		}
-
 		if (page.strokes.length > 0) {
 			const svg = renderStrokesSvg(page);
 			const svgPath = await writeUnique(app, svgFolder, `${base}-p${n}`, svg, "svg");
 			created.push(svgPath);
-			body.push(preparePage(settings, page, svg, basename(svgPath), jobs), "");
+			body.push(preparePage(settings, page, svg, fileNameOf(svgPath), jobs, bytes), "");
 		}
+
+		// Native Obsidian PDF page deep-link — jumps to the page in the copied PDF. Every
+		// annotated page gets one: handwriting on a form only makes sense beside the form.
+		body.push(`[[${pdfName}#page=${n}|${t("note.pdfLink", { n })}]]`, "");
 	}
 
 	const fm = [
@@ -365,6 +402,7 @@ async function importAnnotatedDocument(
 		`source_file: "${sourceLabel.replace(/"/g, "'")}"`,
 		`pdf: "[[${pdfName}]]"`,
 		`highlights: ${highlightCount}`,
+		`strokes: ${annotatedPages.reduce((k, p) => k + p.strokes.length, 0)}`,
 		`pages: ${pageCount}`,
 		"---",
 		"",
@@ -389,27 +427,24 @@ export async function importBooxPdf(
 ): Promise<ImportResult> {
 	const hash = hashContent(new TextDecoder("latin1").decode(bytes));
 	if (settings.skipAlreadyImported && settings.processedHashes.includes(hash)) {
-		return { created: [], skipped: true, reason: t("reason.alreadyImported") };
+		return skip("alreadyImported");
 	}
 
 	const engine = await loadPdfEngine(app, manifestDir);
 	const doc = await parseBooxPdf(bytes, { engine });
 
-	const hasHighlights = doc.pages.some((p) => p.highlights.length > 0);
-	const inkPages = doc.pages.filter((p) => p.strokes.length > 0);
-
-	if (!hasHighlights && inkPages.length === 0) {
-		return { created: [], skipped: true, reason: t("reason.noAnnotations") };
-	}
+	const kind = classifyBooxPdf(doc);
+	if (kind === "empty") return skip("noAnnotations");
 
 	await ensureFolder(app, settings.importFolder);
 	const base = baseName(sourceLabel);
 
 	let created: string[];
-	if (hasHighlights) {
+	if (kind === "document") {
 		const annotatedPages = doc.pages.filter((p) => p.highlights.length > 0 || p.strokes.length > 0);
 		created = await importAnnotatedDocument(app, settings, bytes, annotatedPages, base, sourceLabel, doc.pageCount);
 	} else {
+		const inkPages = doc.pages.filter((p) => p.strokes.length > 0);
 		created = await importNotepad(app, settings, inkPages, base, sourceLabel, doc.pageCount);
 	}
 
@@ -418,20 +453,23 @@ export async function importBooxPdf(
 	return { created, skipped: false };
 }
 
-/** Convenience wrapper with a user-facing Notice. */
+/**
+ * Convenience wrapper with a user-facing Notice. `quietIfAlreadyImported` is set by
+ * the automatic paths (watcher, poll, scan): after every Obsidian start the first
+ * poll touches each file in the watch folder again, and the hash dedup correctly
+ * skips them — announcing that for every old file was pure noise. Manual imports
+ * (command, file menu) keep reporting it; other skip reasons are always reported.
+ */
 export async function importBooxPdfWithNotice(
 	app: App,
 	settings: BooxSyncSettings,
 	bytes: Uint8Array,
 	sourceLabel: string,
 	persistHashes: () => Promise<void>,
-	manifestDir?: string
+	manifestDir?: string,
+	quietIfAlreadyImported = false
 ): Promise<ImportResult> {
 	const result = await importBooxPdf(app, settings, bytes, sourceLabel, persistHashes, manifestDir);
-	if (result.skipped) {
-		new Notice(t("notice.skipped", { label: sourceLabel, reason: result.reason ?? "" }));
-	} else {
-		new Notice(t("notice.importedPdf", { label: sourceLabel, count: result.created.length }));
-	}
+	reportImport(result, sourceLabel, "pdf", quietIfAlreadyImported);
 	return result;
 }

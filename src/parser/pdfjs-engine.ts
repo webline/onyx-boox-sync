@@ -232,6 +232,41 @@ async function pageTextRuns(data: Uint8Array): Promise<TextRun[][]> {
 }
 
 // ---------------------------------------------------------------------------
+// Printed text vs. device OCR
+// ---------------------------------------------------------------------------
+
+/**
+ * Count the non-whitespace characters of text runs whose centre lies outside every
+ * stroke's (padded) bounding box. A notepad's OCR layer is placed right over the
+ * handwriting it transcribes, so it scores ~0; a printed form or handout scores in
+ * the hundreds per page. Padding scales with the page because notepad exports use
+ * device-pixel page sizes (≈1860×2480) while documents use points (595×842).
+ */
+export function countPrintedChars(
+	runs: { str: string; cx: number; cy: number }[],
+	strokes: BooxStroke[],
+	mediaBox: { width: number; height: number }
+): number {
+	const pad = 0.015 * Math.max(mediaBox.width, mediaBox.height);
+	const boxes = strokes.map((s) => {
+		let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+		for (const g of s.segments) {
+			x0 = Math.min(x0, g.x1, g.x2);
+			y0 = Math.min(y0, g.y1, g.y2);
+			x1 = Math.max(x1, g.x1, g.x2);
+			y1 = Math.max(y1, g.y1, g.y2);
+		}
+		return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+	});
+	let n = 0;
+	for (const r of runs) {
+		const onInk = boxes.some(([x0, y0, x1, y1]) => r.cx >= x0 && r.cx <= x1 && r.cy >= y0 && r.cy <= y1);
+		if (!onInk) n += r.str.replace(/\s+/g, "").length;
+	}
+	return n;
+}
+
+// ---------------------------------------------------------------------------
 
 /**
  * Parse a BOOX PDF into the per-page document model using pdf-lib (structure) and
@@ -289,8 +324,62 @@ export async function parseBooxPdfLib(bytes: Uint8Array): Promise<BooxPdfDocumen
 				.trim()
 		);
 
-		pages.push({ index, mediaBox, strokes, highlights, recognizedText });
+		// Text runs are in raw page space; strokes have the media-box offset removed.
+		const shifted = (textRuns[index] ?? []).map((r) => ({ str: r.str, cx: r.cx - offset.x, cy: r.cy - offset.y }));
+		const printedTextChars = countPrintedChars(shifted, strokes, mediaBox);
+
+		pages.push({ index, mediaBox, strokes, highlights, recognizedText, printedTextChars });
 	});
 
 	return { pages, pageCount: pages.length };
+}
+
+// ---------------------------------------------------------------------------
+// Page rendering — the printed page WITH its annotations, for transcription
+// ---------------------------------------------------------------------------
+
+/** Minimal canvas surface pdf.js draws on (a DOM canvas, or @napi-rs/canvas in tests). */
+export interface RenderCanvas {
+	width: number;
+	height: number;
+	getContext(type: "2d"): unknown;
+}
+
+/**
+ * Render page `pageIndex` (0-based) of `bytes` — printed content plus every
+ * annotation appearance (Boox strokes, ticks, highlights) — onto a canvas whose
+ * longer edge is `maxEdge` px. Used for annotated documents: a tick only means
+ * something next to the option it ticks, so the model must see the page, not just
+ * the ink. `makeCanvas` keeps this environment-neutral.
+ */
+export async function renderPdfPage<C extends RenderCanvas>(
+	bytes: Uint8Array,
+	pageIndex: number,
+	maxEdge: number,
+	makeCanvas: (width: number, height: number) => C
+): Promise<C> {
+	const loadingTask = pdfjs.getDocument({
+		data: new Uint8Array(bytes),
+		// Unlike the text pass, rendering needs real glyphs; fall back to system fonts
+		// for non-embedded standard fonts (we ship no font data files).
+		useSystemFonts: true,
+	});
+	try {
+		const doc = await loadingTask.promise;
+		const page = await doc.getPage(pageIndex + 1);
+		const unit = page.getViewport({ scale: 1 });
+		const viewport = page.getViewport({ scale: maxEdge / Math.max(unit.width, unit.height) });
+		const canvas = makeCanvas(Math.max(1, Math.round(viewport.width)), Math.max(1, Math.round(viewport.height)));
+		const ctx = canvas.getContext("2d");
+		await page.render({
+			canvas: canvas as unknown as HTMLCanvasElement,
+			canvasContext: ctx as CanvasRenderingContext2D,
+			viewport,
+			annotationMode: pdfjs.AnnotationMode.ENABLE,
+		}).promise;
+		page.cleanup();
+		return canvas;
+	} finally {
+		await loadingTask.destroy();
+	}
 }

@@ -4,8 +4,21 @@
  */
 
 export interface BooxSyncSettings {
-	/** Absolute path outside the vault to watch (BooxDrop / USB mount / sync folder). Empty = disabled. */
+	/**
+	 * Absolute path(s) outside the vault to watch (BooxDrop / USB mount / sync folder),
+	 * one per line. Empty = disabled. A single string (not an array) so settings saved
+	 * by earlier versions — one path — keep working unchanged. Desktop only.
+	 */
 	watchFolderPath: string;
+	/**
+	 * After a file from an external watch folder is in the vault (imported now, or
+	 * found already imported), move it into this subfolder of its watch folder. Keeps
+	 * the folder to what is still new. Off by default: with a two-way sync (Syncthing)
+	 * the move propagates back to the device.
+	 */
+	archiveAfterImport: boolean;
+	/** Name of the archive subfolder inside each watch folder. */
+	archiveSubfolder: string;
 	/** Watch this vault-relative subfolder as well (uses Obsidian's own events). Empty = disabled. */
 	watchVaultSubfolder: string;
 	/** Import automatically when a new matching file appears, instead of only on demand. */
@@ -22,6 +35,15 @@ export interface BooxSyncSettings {
 	oneNotePerBook: boolean;
 	/** Template for a single highlight. See README for placeholders. */
 	highlightTemplate: string;
+	/**
+	 * Re-export of a book that already has a note → append only the new highlights to
+	 * that note instead of writing a second one. One-note-per-book mode only.
+	 */
+	mergeIntoExistingNote: boolean;
+	/** Extra frontmatter lines for book notes; placeholders {{title}} {{authors}} {{count}} {{imported}}. */
+	extraFrontmatter: string;
+	/** Write `pages` and `sections` as YAML lists into book-note frontmatter (Dataview). */
+	dataviewFields: boolean;
 	/** Skip source files that were already imported (tracked by content hash). */
 	skipAlreadyImported: boolean;
 	/** Import a plain text file (device OCR note) as a note when it has no V1/V2 highlights. */
@@ -88,6 +110,8 @@ export interface BooxSyncSettings {
 
 export const DEFAULT_SETTINGS: BooxSyncSettings = {
 	watchFolderPath: "",
+	archiveAfterImport: false,
+	archiveSubfolder: "imported",
 	watchVaultSubfolder: "",
 	autoImport: true,
 	pollIntervalSeconds: 60,
@@ -100,6 +124,9 @@ export const DEFAULT_SETTINGS: BooxSyncSettings = {
 		"{{/note}}— p. {{page}}{{#section}} · {{section}}{{/section}}",
 		"",
 	].join("\n"),
+	mergeIntoExistingNote: true,
+	extraFrontmatter: "",
+	dataviewFields: true,
 	skipAlreadyImported: true,
 	importPlainTextNotes: true,
 	pdfAttachmentFolder: "Anhänge/Boox",
@@ -120,3 +147,11 @@ export const DEFAULT_SETTINGS: BooxSyncSettings = {
 	transcriptionMaxEdge: 2048,
 	localSuppressThinking: true,
 };
+
+/** The configured external watch folders (one per line, blanks ignored). */
+export function watchFolders(settings: BooxSyncSettings): string[] {
+	return settings.watchFolderPath
+		.split(/\r?\n/)
+		.map((f) => f.trim())
+		.filter(Boolean);
+}

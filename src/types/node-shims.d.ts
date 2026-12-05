@@ -7,8 +7,8 @@
  * @types/node and merge with it (module + function-overload merging), so the
  * normal `tsc` build is unaffected. Buffer is deliberately NOT declared here — the
  * code uses web-standard TextDecoder/atob instead, so no global-Buffer merge is
- * needed. Desktop-only: mobile has no Node, and the manifest marks the plugin
- * desktop-only (isDesktopOnly).
+ * needed. Only the external folder watcher uses them, and it is loaded on demand
+ * on desktop only (mobile has no Node) — see loadWatcherModule() in main.ts.
  * Copyright (c) 2026 Detlef Beyer. MIT License.
  */
 
@@ -25,6 +25,8 @@ declare module "fs" {
 		function stat(path: string): Promise<{ isFile(): boolean; size: number; mtimeMs: number }>;
 		function readFile(path: string): Promise<Uint8Array>;
 		function readdir(path: string): Promise<string[]>;
+		function mkdir(path: string, options?: { recursive?: boolean }): Promise<string | undefined>;
+		function rename(oldPath: string, newPath: string): Promise<void>;
 	}
 }
 
@@ -34,6 +36,3 @@ declare module "path" {
 	export function extname(p: string): string;
 }
 
-declare module "zlib" {
-	export function inflateSync(data: Uint8Array): Uint8Array;
-}

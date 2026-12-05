@@ -2,13 +2,19 @@
  * Onyx Boox Sync — handwriting → text via a vision model (optional, opt-in).
  * Copyright (c) 2026 Detlef Beyer. MIT License.
  *
- * The device's own OCR layer is partial; for a full transcription we render the
- * extracted strokes to a PNG and ask a vision model to read them. Two backends:
+ * The device's own OCR layer is partial; for a full transcription we rasterize the
+ * page and ask a vision model to read it. What we rasterize depends on the source:
  *
- *   - "anthropic": the Anthropic Messages API (best handwriting quality). Sends
- *     the image to api.anthropic.com with the user's own key.
- *   - "local": any OpenAI-compatible server — LM Studio, Ollama, llama.cpp —
- *     running a vision model. Fully local; nothing leaves the machine.
+ *   - a notepad page ("ink"): the extracted strokes, cropped to the ink so the pixel
+ *     budget goes to the letters rather than to blank paper;
+ *   - a page of an annotated document ("page"): the printed page rendered WITH its
+ *     annotations, plus a prompt that asks for each entry next to the question it
+ *     answers. Strokes alone are meaningless there — a tick is only "yes" or "no"
+ *     next to its printed option (measured on a real filled-in form: 8 of 9 entries
+ *     right with context vs. bare fragments without).
+ *
+ * Providers: Anthropic, OpenAI, a local OpenAI-compatible server, or Apple Vision
+ * on-device via the PDF2MACMD plugin.
  *
  * Runs ONLY when the user enables it. The plugin never ships a key of its own.
  */
@@ -17,6 +23,9 @@ import { App, requestUrl } from "obsidian";
 import { BooxSyncSettings } from "../settings";
 import { reflowTranscript } from "./reflow";
 import { missingV1Hint } from "./openai-url";
+import { cropSvgToInk } from "./crop";
+import { loadPdfEngine } from "../parser/load-pdf-engine";
+import { renderPdfPage } from "../parser/pdfjs-engine";
 
 // Obsidian's requestUrl types `.json` as `any`; these describe the shapes we read
 // from each backend so responses cross into typed code at a single, explicit cast.
@@ -50,6 +59,24 @@ const PROMPT =
 	"fences. If a word is illegible, write [?].";
 
 /**
+ * Annotated-document variant: the image is a printed page with handwriting on top.
+ * Asks for the handwriting only, each entry anchored to the printed question/field it
+ * belongs to, and ticked boxes resolved to the option they tick.
+ */
+const DOCUMENT_PROMPT =
+	"This image shows a printed page (a form, handout or document) with handwritten " +
+	"annotations in colour on top of it. Transcribe ONLY what was added by hand — never " +
+	"copy the printed text on its own. Output a Markdown list with one item per " +
+	"handwritten entry, in reading order. Each item names the printed question, field " +
+	"label or item number the entry belongs to, then the handwritten content, like " +
+	'"- 2.3 Wer hat abgeschaltet?: der Entwickler". For a tick or cross in a checkbox, ' +
+	'give the printed option that was ticked, like "- 2.4 Wie laufen Anfragen?: ☒ per ' +
+	'E-Mail". For underlined, circled or struck-through printed text, quote the marked ' +
+	"text and say how it was marked. Keep the original language (usually German or " +
+	"English). Output ONLY the list — no preamble, no commentary, no code fences. If a " +
+	"word is illegible, write [?].";
+
+/**
  * Local-model variant. Reasoning models (e.g. Qwen3) otherwise spend minutes on a
  * chain-of-thought before answering — on a local 27B that alone blows the timeout
  * (measured: >8 min with thinking vs ~13 s without, same page). So we SUPPRESS
@@ -59,7 +86,7 @@ const PROMPT =
  * both and still emits its reasoning inline (handled by extractLocalText).
  */
 const LOCAL_MARKER = "ERGEBNIS:";
-const LOCAL_PROMPT = "/no_think " + PROMPT;
+const NO_THINK = "/no_think ";
 
 /** Pull the transcription out of a local model's reply, tolerating a thinking prefix. */
 function extractLocalText(content: string, reasoning: string): string {
@@ -92,10 +119,18 @@ const RASTER_MAX_EDGE_DEFAULT = 2048;
 const RASTER_MAX_EDGE_MIN = 512;
 const RASTER_MAX_EDGE_MAX = 4096;
 
-/** Rasterize an SVG string to a base64 PNG using the renderer's canvas. */
+/** The user's max-edge setting, clamped to the supported range. */
+function rasterCap(maxEdge: number): number {
+	return Math.min(RASTER_MAX_EDGE_MAX, Math.max(RASTER_MAX_EDGE_MIN, maxEdge || RASTER_MAX_EDGE_DEFAULT));
+}
+
+/**
+ * Rasterize an SVG string to a base64 PNG using the renderer's canvas. Scales UP as
+ * well as down: after cropping to the ink, a short note is small, and blowing it up
+ * to the cap is exactly what makes it more legible (the strokes are vectors).
+ */
 async function svgToPngBase64(svg: string, width: number, height: number, maxEdge: number): Promise<string> {
-	const cap = Math.min(RASTER_MAX_EDGE_MAX, Math.max(RASTER_MAX_EDGE_MIN, maxEdge || RASTER_MAX_EDGE_DEFAULT));
-	const scale = Math.min(1, cap / Math.max(width, height));
+	const scale = rasterCap(maxEdge) / Math.max(width, height);
 	const canvas = createEl("canvas");
 	canvas.width = Math.max(1, Math.round(width * scale));
 	canvas.height = Math.max(1, Math.round(height * scale));
@@ -120,7 +155,7 @@ async function svgToPngBase64(svg: string, width: number, height: number, maxEdg
 }
 
 /** Anthropic Messages API (vision). Image block before the text block. */
-async function transcribeAnthropic(pngB64: string, settings: BooxSyncSettings): Promise<string> {
+async function transcribeAnthropic(pngB64: string, prompt: string, settings: BooxSyncSettings): Promise<string> {
 	if (!settings.anthropicApiKey) throw new Error("no Anthropic API key configured");
 
 	const response = await requestUrl({
@@ -139,7 +174,7 @@ async function transcribeAnthropic(pngB64: string, settings: BooxSyncSettings): 
 					role: "user",
 					content: [
 						{ type: "image", source: { type: "base64", media_type: "image/png", data: pngB64 } },
-						{ type: "text", text: PROMPT },
+						{ type: "text", text: prompt },
 					],
 				},
 			],
@@ -168,6 +203,7 @@ async function transcribeAnthropic(pngB64: string, settings: BooxSyncSettings): 
  */
 async function transcribeOpenAICompatible(
 	pngB64: string,
+	prompt: string,
 	opts: { baseUrl: string; model: string; apiKey?: string; source: string; noThink?: boolean }
 ): Promise<string> {
 	const base = opts.baseUrl.replace(/\/+$/, "");
@@ -191,7 +227,7 @@ async function transcribeOpenAICompatible(
 			{
 				role: "user",
 				content: [
-					{ type: "text", text: opts.noThink ? LOCAL_PROMPT : PROMPT },
+					{ type: "text", text: opts.noThink ? NO_THINK + prompt : prompt },
 					{ type: "image_url", image_url: { url: `data:image/png;base64,${pngB64}` } },
 				],
 			},
@@ -229,8 +265,8 @@ async function transcribeOpenAICompatible(
 }
 
 /** Local OpenAI-compatible server (LM Studio / Ollama / …); API key optional. */
-function transcribeLocal(pngB64: string, settings: BooxSyncSettings): Promise<string> {
-	return transcribeOpenAICompatible(pngB64, {
+function transcribeLocal(pngB64: string, prompt: string, settings: BooxSyncSettings): Promise<string> {
+	return transcribeOpenAICompatible(pngB64, prompt, {
 		baseUrl: settings.localBaseUrl,
 		model: settings.localModel,
 		apiKey: settings.localApiKey || undefined,
@@ -291,9 +327,9 @@ async function transcribeAppleVision(pngB64: string, app: App): Promise<string> 
 }
 
 /** OpenAI cloud (api.openai.com). Uses the same OpenAI-compatible path with a Bearer key. */
-function transcribeOpenAI(pngB64: string, settings: BooxSyncSettings): Promise<string> {
+function transcribeOpenAI(pngB64: string, prompt: string, settings: BooxSyncSettings): Promise<string> {
 	if (!settings.openaiApiKey) throw new Error("no OpenAI API key configured");
-	return transcribeOpenAICompatible(pngB64, {
+	return transcribeOpenAICompatible(pngB64, prompt, {
 		baseUrl: settings.openaiBaseUrl || "https://api.openai.com/v1",
 		model: settings.openaiModel,
 		apiKey: settings.openaiApiKey,
@@ -335,31 +371,79 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Transcribe the handwriting in `svg` to text. Throws on any failure (incl. timeout)
+ * What a page is transcribed from.
+ *   - "ink":  a notepad page — only the strokes exist, as an SVG.
+ *   - "page": a page of an annotated document — the source PDF is at hand, so the
+ *             printed page is rendered with its annotations. `svg` (the ink alone) is
+ *             the fallback when the PDF cannot be rendered, and the input for Apple
+ *             Vision, which is plain OCR and would read the printed text as well.
+ */
+export type TxSource =
+	| { kind: "ink"; svg: string; mediaBox: { width: number; height: number } }
+	| { kind: "page"; pdf: Uint8Array; pageIndex: number; svg: string; mediaBox: { width: number; height: number } };
+
+/** Ink-only image: cropped to the strokes, then rasterized. */
+function inkImage(svg: string, mediaBox: { width: number; height: number }, maxEdge: number): Promise<string> {
+	const crop = cropSvgToInk(svg);
+	const width = crop.width || mediaBox.width;
+	const height = crop.height || mediaBox.height;
+	return svgToPngBase64(crop.svg, width, height, maxEdge);
+}
+
+/** The printed page plus its annotations, via pdf.js on a DOM canvas. */
+async function pageImage(app: App, pdf: Uint8Array, pageIndex: number, maxEdge: number): Promise<string> {
+	if (!(await loadPdfEngine(app, undefined))) throw new Error("pdf.js engine unavailable");
+	const canvas = await renderPdfPage(pdf, pageIndex, rasterCap(maxEdge), (w, h) => {
+		const c = createEl("canvas");
+		c.width = w;
+		c.height = h;
+		return c;
+	});
+	return canvas.toDataURL("image/png").split(",")[1];
+}
+
+/** Build the image + prompt for a source; a document page degrades to ink if rendering fails. */
+async function prepareImage(
+	source: TxSource,
+	settings: BooxSyncSettings,
+	app: App
+): Promise<{ png: string; prompt: string }> {
+	if (source.kind === "page" && settings.transcriptionProvider !== "apple-vision") {
+		try {
+			return {
+				png: await pageImage(app, source.pdf, source.pageIndex, settings.transcriptionMaxEdge),
+				prompt: DOCUMENT_PROMPT,
+			};
+		} catch (e) {
+			console.warn("Boox: could not render the PDF page; transcribing the ink alone.", e);
+		}
+	}
+	return { png: await inkImage(source.svg, source.mediaBox, settings.transcriptionMaxEdge), prompt: PROMPT };
+}
+
+/**
+ * Transcribe one page's handwriting to text. Throws on any failure (incl. timeout)
  * so the caller can fall back to the partial on-device OCR and keep importing. Runs
  * through the global queue, so concurrent imports transcribe one page at a time.
  */
-export async function transcribeHandwriting(
-	svg: string,
-	mediaBox: { width: number; height: number },
-	settings: BooxSyncSettings,
-	app: App
-): Promise<string> {
-	const pngB64 = await svgToPngBase64(svg, mediaBox.width, mediaBox.height, settings.transcriptionMaxEdge);
+export async function transcribeHandwriting(source: TxSource, settings: BooxSyncSettings, app: App): Promise<string> {
 	const timeoutMs =
 		Math.min(TIMEOUT_MAX_SEC, Math.max(TIMEOUT_MIN_SEC, settings.transcriptionTimeoutSec || 300)) * 1000;
 
-	// Create the provider request inside the queued job — calling the provider fn starts
-	// the network request, so it must not fire until this job reaches the front.
-	const text = await enqueue(() => {
+	// Rendering happens inside the queued job too: a batch of document pages would
+	// otherwise hold every rendered page image in memory while waiting its turn.
+	// Calling the provider fn starts the network request, so it must not fire until
+	// this job reaches the front.
+	const text = await enqueue(async () => {
+		const { png, prompt } = await prepareImage(source, settings, app);
 		const provider =
 			settings.transcriptionProvider === "local"
-				? transcribeLocal(pngB64, settings)
+				? transcribeLocal(png, prompt, settings)
 				: settings.transcriptionProvider === "openai"
-					? transcribeOpenAI(pngB64, settings)
+					? transcribeOpenAI(png, prompt, settings)
 					: settings.transcriptionProvider === "apple-vision"
-						? transcribeAppleVision(pngB64, app)
-						: transcribeAnthropic(pngB64, settings);
+						? transcribeAppleVision(png, app)
+						: transcribeAnthropic(png, prompt, settings);
 		return withTimeout(provider, timeoutMs, "transcription");
 	});
 

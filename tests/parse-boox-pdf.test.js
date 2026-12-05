@@ -69,7 +69,7 @@ test("regex fallback: strokes → SVG + partial OCR", { skip: hasFixture ? false
 
 	assert.equal(isBooxPdf(bytes), true, "recognized as BOOX PDF");
 
-	const doc = parseBooxPdfRegex(bytes);
+	const doc = await parseBooxPdfRegex(bytes);
 	assert.equal(doc.pageCount, 1);
 	const page = doc.pages[0];
 	assert.equal(page.mediaBox.width, 1650);
