@@ -68,3 +68,16 @@ a.booxidian-bmc {
 .booxidian-template-input {
 	width: 100%;
 }
+
+/*
+ * Off-screen stage for the ePub export: the note is rendered here so Mermaid and
+ * other layout-measuring renderers get real dimensions, without showing it.
+ */
+.booxidian-epub-stage {
+	position: fixed;
+	left: -10000px;
+	top: 0;
+	width: 700px;
+	visibility: hidden;
+	pointer-events: none;
+}

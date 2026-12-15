@@ -1,0 +1,684 @@
+/*
+ * Booxidian — export a note as an ePub for reading on the Boox.
+ * Copyright (c) 2026 Detlef Beyer. MIT License.
+ *
+ * No Pandoc: the note goes through Obsidian's own MarkdownRenderer, so wikilinks,
+ * embeds, callouts, footnotes and plugin output render exactly as in reading view.
+ * The rendered DOM is then reduced to plain XHTML (Obsidian UI chrome and classes
+ * removed, images copied into the book, links that lead out of the book flattened)
+ * and serialized with XMLSerializer, which yields well-formed XHTML by construction.
+ * Works on desktop and mobile; only the optional copy to an external folder needs fs.
+ */
+
+import { App, Component, MarkdownRenderer, TFile, getFrontMatterInfo, loadMathJax, normalizePath } from "obsidian";
+import { BooxSyncSettings } from "../settings";
+import { ensureFolder } from "../importer/import";
+import { sanitizeFileName } from "../importer/render-note";
+import { currentLanguage } from "../i18n";
+import { EpubChapter, EpubResource, EpubTocEntry, buildEpub, stableUuid } from "./epub-package";
+import { invertLightness } from "./color";
+
+export interface EpubExportResult {
+	vaultPath: string;
+	/** Absolute path of the extra copy in the external folder, if one was written. */
+	externalPath?: string;
+	/** Images that could not be included (remote, unreadable or unsupported). */
+	skippedImages: number;
+}
+
+/** Longest image edge in the book. Boox panels top out around 1872 px; more only bloats the file. */
+const MAX_IMAGE_EDGE = 1600;
+
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "bmp"]);
+
+/** Obsidian UI chrome that has no place in a book. */
+const CHROME_SELECTOR = [
+	".copy-code-button",
+	".collapse-indicator",
+	".heading-collapse-indicator",
+	".list-collapse-indicator",
+	".markdown-embed-link",
+	".file-embed-link",
+	".embed-title",
+	".markdown-embed-title",
+	".callout-icon",
+	".callout-fold",
+	".edit-block-button",
+	".frontmatter",
+	".frontmatter-container",
+	".metadata-container",
+	".mod-header",
+	".mod-footer",
+	"svg.svg-icon",
+].join(",");
+
+/** Removed with their content. */
+const DROP_ELEMENTS = new Set([
+	"script", "style", "button", "iframe", "video", "audio", "object", "embed", "canvas",
+	"form", "textarea", "select", "template", "noscript", "link", "meta",
+]);
+
+/** Kept as they are (attributes filtered); anything else is unwrapped to its children. */
+const KEEP_ELEMENTS = new Set([
+	"p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "pre", "code",
+	"em", "strong", "b", "i", "u", "s", "del", "ins", "sub", "sup", "mark", "a", "img", "br",
+	"hr", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col",
+	"dl", "dt", "dd", "section", "figure", "figcaption", "small", "abbr", "kbd", "q", "cite",
+	"svg", "math",
+]);
+
+const KEEP_ATTRIBUTES: Record<string, string[]> = {
+	"*": ["id", "title", "lang"],
+	a: ["href"],
+	img: ["src", "alt"],
+	ol: ["start"],
+	th: ["colspan", "rowspan"],
+	td: ["colspan", "rowspan"],
+	col: ["span"],
+	colgroup: ["span"],
+};
+
+/** Classes this module assigns itself and the stylesheet styles; all others go. */
+const KEEP_CLASSES = new Set(["callout", "callout-title", "task", "embed-missing", "footnotes"]);
+
+/** Resolve once the renderer's async work (embeds, Mermaid, plugin blocks) has gone quiet. */
+function settle(el: HTMLElement, quietMs = 400, maxMs = 8000): Promise<void> {
+	return new Promise((resolve) => {
+		let quiet = window.setTimeout(done, quietMs);
+		const hard = window.setTimeout(done, maxMs);
+		const observer = new MutationObserver(() => {
+			window.clearTimeout(quiet);
+			quiet = window.setTimeout(done, quietMs);
+		});
+		observer.observe(el, { childList: true, subtree: true, attributes: true });
+		function done(): void {
+			observer.disconnect();
+			window.clearTimeout(quiet);
+			window.clearTimeout(hard);
+			resolve();
+		}
+	});
+}
+
+function unwrap(el: Element): void {
+	el.replaceWith(...Array.from(el.childNodes));
+}
+
+function insideForeign(el: Element): boolean {
+	const parent = el.parentElement;
+	return !!parent && !!parent.closest("svg, math");
+}
+
+function frontmatterString(value: unknown): string | undefined {
+	if (typeof value === "string" && value.trim()) return value.trim();
+	if (Array.isArray(value)) {
+		const parts = value.filter((v): v is string => typeof v === "string" && !!v.trim());
+		if (parts.length) return parts.map((p) => p.trim()).join(", ");
+	}
+	return undefined;
+}
+
+function canvasToBytes(canvas: HTMLCanvasElement, type: string): Promise<Uint8Array | null> {
+	return new Promise((resolve) => {
+		canvas.toBlob(
+			(blob) => {
+				if (!blob) return resolve(null);
+				void blob.arrayBuffer().then((b) => resolve(new Uint8Array(b)), () => resolve(null));
+			},
+			type,
+			0.85
+		);
+	});
+}
+
+/**
+ * Bring an image into a shape NeoReader handles well: PNG/JPEG/GIF/SVG pass through
+ * when small enough; large rasters are scaled down; WebP/AVIF/BMP are re-encoded,
+ * because ePub reading systems are only required to support the core image types.
+ */
+async function prepareImage(
+	bytes: Uint8Array,
+	ext: string
+): Promise<{ data: Uint8Array; mediaType: string; ext: string } | null> {
+	if (ext === "svg") return { data: bytes, mediaType: "image/svg+xml", ext };
+	if (ext === "gif") return { data: bytes, mediaType: "image/gif", ext };
+	const isPng = ext === "png";
+	const isJpeg = ext === "jpg" || ext === "jpeg";
+
+	let bitmap: ImageBitmap;
+	try {
+		bitmap = await createImageBitmap(new Blob([bytes as BlobPart]));
+	} catch {
+		// Undecodable here; pass the core types through and let the reader try.
+		if (isPng) return { data: bytes, mediaType: "image/png", ext };
+		if (isJpeg) return { data: bytes, mediaType: "image/jpeg", ext: "jpg" };
+		return null;
+	}
+	const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
+	if (scale === 1 && isPng) return { data: bytes, mediaType: "image/png", ext };
+	if (scale === 1 && isJpeg) return { data: bytes, mediaType: "image/jpeg", ext: "jpg" };
+
+	const canvas = activeDocument.createElement("canvas");
+	canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+	canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return null;
+	// PNG keeps line art and screenshots crisp; everything else becomes JPEG on white,
+	// since transparency turns black in JPEG and means nothing on paper-white e-ink.
+	const type = isPng ? "image/png" : "image/jpeg";
+	if (!isPng) {
+		ctx.fillStyle = "#ffffff";
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+	}
+	ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+	bitmap.close();
+	const data = await canvasToBytes(canvas, type);
+	if (!data) return null;
+	return { data, mediaType: type, ext: isPng ? "png" : "jpg" };
+}
+
+class ImageCollector {
+	readonly resources: EpubResource[] = [];
+	skipped = 0;
+	private readonly byPath = new Map<string, string | null>();
+	private resourceIndex: Map<string, TFile> | null = null;
+
+	constructor(private readonly app: App, private readonly sourcePath: string) {}
+
+	resolveLink(linktext: string): TFile | null {
+		const path = linktext.split("|")[0].split("#")[0].trim();
+		if (!path) return null;
+		return this.app.metadataCache.getFirstLinkpathDest(path, this.sourcePath);
+	}
+
+	/**
+	 * Map a rendered <img src> (an app:// or capacitor:// resource URL) back to its
+	 * vault file. Built lazily and only when such an image exists.
+	 */
+	resolveResourceUrl(src: string): TFile | null {
+		if (!this.resourceIndex) {
+			this.resourceIndex = new Map();
+			for (const f of this.app.vault.getFiles()) {
+				if (!IMAGE_EXTENSIONS.has(f.extension.toLowerCase())) continue;
+				this.resourceIndex.set(this.app.vault.getResourcePath(f).split("?")[0], f);
+			}
+		}
+		return this.resourceIndex.get(src.split("?")[0]) ?? null;
+	}
+
+	/** Copy a vault image into the book once; returns its href or null if unusable. */
+	async add(file: TFile): Promise<string | null> {
+		if (this.byPath.has(file.path)) return this.byPath.get(file.path) ?? null;
+		let href: string | null = null;
+		try {
+			const bytes = new Uint8Array(await this.app.vault.readBinary(file));
+			const prepared = await prepareImage(bytes, file.extension.toLowerCase());
+			if (prepared) {
+				href = `images/img-${this.resources.length + 1}.${prepared.ext}`;
+				this.resources.push({ href, mediaType: prepared.mediaType, data: prepared.data });
+			}
+		} catch (e) {
+			console.error(`Booxidian: could not read image ${file.path}`, e);
+		}
+		if (!href) this.skipped++;
+		this.byPath.set(file.path, href);
+		return href;
+	}
+}
+
+function placeholder(doc: Document, text: string): HTMLElement {
+	const span = doc.createElement("span");
+	span.className = "embed-missing";
+	span.textContent = `[${text}]`;
+	return span;
+}
+
+async function replaceEmbeds(root: HTMLElement, images: ImageCollector): Promise<void> {
+	const doc = root.ownerDocument;
+	// Innermost first, so a note embed is unwrapped only after its own embeds are done.
+	const embeds = Array.from(root.querySelectorAll(".internal-embed")).reverse();
+	for (const embed of embeds) {
+		const link = embed.getAttribute("src") ?? "";
+		const label = embed.getAttribute("alt") || link;
+		const target = images.resolveLink(link);
+		const ext = target?.extension.toLowerCase() ?? link.split(".").pop()?.toLowerCase() ?? "";
+
+		if (target && IMAGE_EXTENSIONS.has(ext)) {
+			const href = await images.add(target);
+			if (href) {
+				const img = doc.createElement("img");
+				img.setAttribute("src", href);
+				const alt = embed.getAttribute("alt");
+				img.setAttribute("alt", alt && alt !== link ? alt : target.basename);
+				embed.replaceWith(img);
+			} else {
+				embed.replaceWith(placeholder(doc, label));
+			}
+			continue;
+		}
+
+		const content = embed.querySelector(".markdown-embed-content");
+		if (content) {
+			// A note embed on its own line sits in a <p>; its headings and paragraphs
+			// must replace that <p>, not nest in it (invalid XHTML, readers stumble).
+			const parent = embed.parentElement;
+			const alone =
+				parent?.localName === "p" &&
+				Array.from(parent.childNodes).every((n) => n === embed || !n.textContent?.trim());
+			(alone ? parent : embed).replaceWith(...Array.from(content.childNodes));
+			continue;
+		}
+		embed.replaceWith(placeholder(doc, label));
+	}
+
+	for (const img of Array.from(root.querySelectorAll("img"))) {
+		const src = img.getAttribute("src") ?? "";
+		if (src.startsWith("images/")) continue;
+		const file = /^https?:/i.test(src) ? null : images.resolveResourceUrl(src);
+		const href = file ? await images.add(file) : null;
+		if (href) {
+			img.setAttribute("src", href);
+			if (!img.getAttribute("alt")) img.setAttribute("alt", file?.basename ?? "");
+		} else {
+			// Remote images: a Boox is usually offline while reading, and ePub forbids
+			// remote images anyway.
+			if (!file) images.skipped++;
+			img.replaceWith(placeholder(img.ownerDocument, img.getAttribute("alt") || src.split("/").pop() || "image"));
+		}
+	}
+}
+
+interface MathJaxLike {
+	tex2chtml(source: string, options?: { display?: boolean }): Element;
+	tex2mml(source: string, options?: { display?: boolean }): string;
+}
+
+const TEX_ATTR = "data-booxidian-tex";
+const DISPLAY_ATTR = "data-booxidian-display";
+
+function mathJax(): MathJaxLike | null {
+	const mj = (window as unknown as { MathJax?: Partial<MathJaxLike> }).MathJax;
+	return mj?.tex2chtml && mj.tex2mml ? (mj as MathJaxLike) : null;
+}
+
+/**
+ * Obsidian renders formulas to MathJax CHTML (custom elements + web fonts), which no
+ * reader can display, and keeps no TeX source. While the note renders, tag every
+ * container MathJax produces with its source, so it can be re-typeset as MathML (part
+ * of ePub 3). Returns the restore function; the tag is an attribute rather than a
+ * lookup table because Obsidian may hand out clones of cached formula nodes.
+ */
+async function captureMathSources(): Promise<() => void> {
+	try {
+		await loadMathJax();
+	} catch {
+		return () => undefined;
+	}
+	const mj = mathJax();
+	if (!mj) return () => undefined;
+	const original = mj.tex2chtml;
+	mj.tex2chtml = function (this: unknown, source: string, options?: { display?: boolean }): Element {
+		const node = original.call(this, source, options);
+		try {
+			node.setAttribute(TEX_ATTR, source);
+			node.setAttribute(DISPLAY_ATTR, options?.display ? "block" : "inline");
+		} catch {
+			/* not an element — leave it untagged, it falls back to text */
+		}
+		return node;
+	};
+	return () => {
+		mj.tex2chtml = original;
+	};
+}
+
+function texToMathMl(doc: Document, tex: string, display: boolean): Element | null {
+	const mj = mathJax();
+	if (!mj) return null;
+	try {
+		const xml = new DOMParser().parseFromString(mj.tex2mml(tex, { display }), "application/xml");
+		const math = xml.documentElement;
+		if (math.localName !== "math" || xml.getElementsByTagName("parsererror").length) return null;
+		// MathJax bookkeeping attributes are not MathML; epubcheck rejects them.
+		for (const el of [math, ...Array.from(math.querySelectorAll("*"))]) {
+			for (const attr of Array.from(el.attributes)) {
+				if (attr.name.startsWith("data-") || attr.name === "class") el.removeAttribute(attr.name);
+			}
+		}
+		if (!math.getAttribute("alttext")) math.setAttribute("alttext", tex);
+		// NeoReader ignores display="block" for sizing (centring comes from the
+		// stylesheet) and displaystyle on <math> as well; the older MathML 3 form, an
+		// <mstyle displaystyle="true"> around the content, is the remaining lever for
+		// display-size operators.
+		if (display) {
+			math.setAttribute("display", "block");
+			const style = xml.createElementNS("http://www.w3.org/1998/Math/MathML", "mstyle");
+			style.setAttribute("displaystyle", "true");
+			style.append(...Array.from(math.childNodes));
+			math.appendChild(style);
+		}
+		return doc.importNode(math, true);
+	} catch {
+		return null;
+	}
+}
+
+/** Replace MathJax CHTML with MathML; without a captured source, keep the formula's text. */
+function replaceMath(root: HTMLElement): void {
+	const doc = root.ownerDocument;
+	for (const container of Array.from(root.querySelectorAll("mjx-container"))) {
+		const tex = container.getAttribute(TEX_ATTR) ?? container.closest(`[${TEX_ATTR}]`)?.getAttribute(TEX_ATTR);
+		const display = container.getAttribute(DISPLAY_ATTR) === "block" || container.getAttribute("display") === "true";
+		const math = tex ? texToMathMl(doc, tex, display) : null;
+		if (math) container.replaceWith(math);
+		else container.replaceWith(placeholder(doc, tex || container.textContent?.trim() || "math"));
+	}
+}
+
+const SVG_SHAPES = new Set(["rect", "path", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan"]);
+const SVG_PAINT = [
+	"fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-linecap", "stroke-linejoin",
+	"opacity", "fill-opacity", "stroke-opacity",
+];
+const SVG_TEXT = ["font-size", "font-weight", "font-style", "text-anchor"];
+/** Initial values — writing them out only bloats the file. */
+const SVG_DEFAULTS: Record<string, string> = {
+	opacity: "1", "fill-opacity": "1", "stroke-opacity": "1", "stroke-dasharray": "none",
+	"stroke-linecap": "butt", "stroke-linejoin": "miter", "font-style": "normal", "font-weight": "400",
+	"text-anchor": "start",
+};
+
+/**
+ * Diagram renderers (Mermaid and friends) style their SVG through CSS custom
+ * properties and theme classes that only exist inside Obsidian — in a reader every
+ * shape would fall back to solid black. While the SVG is still on stage, bake the
+ * computed values into presentation attributes on every drawn shape and drop the
+ * styling hooks.
+ */
+function inlineSvgStyles(root: HTMLElement): void {
+	const view = root.ownerDocument.defaultView;
+	if (!view) return;
+	const dark = root.ownerDocument.body.classList.contains("theme-dark");
+	for (const svg of Array.from(root.querySelectorAll("svg"))) {
+		if (svg.parentElement?.closest("svg")) continue;
+		const nodes = [svg, ...Array.from(svg.querySelectorAll("*"))];
+		for (const el of nodes) {
+			if (!SVG_SHAPES.has(el.localName) || el.closest("foreignObject")) continue;
+			const cs = view.getComputedStyle(el);
+			const isText = el.localName === "text" || el.localName === "tspan";
+			for (const prop of isText ? [...SVG_PAINT, ...SVG_TEXT] : SVG_PAINT) {
+				let value = cs.getPropertyValue(prop).trim();
+				if (dark && (prop === "fill" || prop === "stroke")) value = invertLightness(value);
+				if (value && value !== SVG_DEFAULTS[prop]) el.setAttribute(prop, value);
+				else if (value) el.removeAttribute(prop);
+			}
+			if (isText) el.setAttribute("font-family", "sans-serif");
+		}
+		for (const el of nodes) {
+			for (const attr of Array.from(el.attributes)) {
+				const n = attr.name;
+				// var() survives on groups whose shapes now carry the resolved value.
+				const hook = n === "style" || n === "class" || n === "role" || n.startsWith("data-") || n.startsWith("aria-");
+				if (hook || attr.value.includes("var(")) {
+					el.removeAttribute(n);
+				}
+			}
+		}
+		svg.querySelectorAll("style").forEach((s) => s.remove());
+	}
+}
+
+function replaceCallouts(root: HTMLElement, keep: WeakSet<Element>): void {
+	const doc = root.ownerDocument;
+	for (const callout of Array.from(root.querySelectorAll(".callout")).reverse()) {
+		const box = doc.createElement("div");
+		box.className = "callout";
+		keep.add(box);
+		const titleText =
+			callout.querySelector(".callout-title-inner")?.textContent?.trim() ||
+			callout.getAttribute("data-callout") ||
+			"";
+		if (titleText) {
+			const title = doc.createElement("p");
+			title.className = "callout-title";
+			title.textContent = titleText;
+			box.appendChild(title);
+		}
+		const content = callout.querySelector(".callout-content");
+		if (content) box.append(...Array.from(content.childNodes));
+		callout.replaceWith(box);
+	}
+}
+
+function replaceTasks(root: HTMLElement): void {
+	for (const box of Array.from(root.querySelectorAll('input[type="checkbox"]'))) {
+		const checked = (box as HTMLInputElement).checked || box.hasAttribute("checked");
+		box.closest("li")?.classList.add("task");
+		box.replaceWith(root.ownerDocument.createTextNode(checked ? "☑ " : "☐ "));
+	}
+}
+
+function replaceDetails(root: HTMLElement): void {
+	const doc = root.ownerDocument;
+	for (const summary of Array.from(root.querySelectorAll("summary"))) {
+		const p = doc.createElement("p");
+		const strong = doc.createElement("strong");
+		strong.append(...Array.from(summary.childNodes));
+		p.appendChild(strong);
+		summary.replaceWith(p);
+	}
+}
+
+/**
+ * Links to other notes lead nowhere on the device, so they become plain text;
+ * links to a heading of this note become in-book anchors once headings have ids.
+ */
+function rewriteLinks(root: HTMLElement): void {
+	const doc = root.ownerDocument;
+	const headingIds = new Map<string, string>();
+	for (const h of Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+		const key = (h.getAttribute("data-heading") ?? h.textContent ?? "").trim().toLowerCase();
+		if (key && h.id && !headingIds.has(key)) headingIds.set(key, h.id);
+	}
+	for (const a of Array.from(root.querySelectorAll("a"))) {
+		const href = a.getAttribute("href") ?? "";
+		const isTag = a.classList.contains("tag");
+		if (!isTag && /^(https?|mailto):/i.test(href)) continue;
+		if (!isTag && href.startsWith("#") && !a.classList.contains("internal-link")) continue; // footnotes
+		const heading = a.classList.contains("internal-link") && href.startsWith("#")
+			? headingIds.get(decodeURIComponent(href.slice(1)).trim().toLowerCase())
+			: undefined;
+		if (heading) {
+			a.setAttribute("href", `#${heading}`);
+			a.removeAttribute("class");
+			continue;
+		}
+		const span = doc.createElement("span");
+		span.append(...Array.from(a.childNodes));
+		a.replaceWith(span);
+	}
+}
+
+function assignHeadingIds(root: HTMLElement): void {
+	let n = 0;
+	for (const h of Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6"))) h.id = `h-${++n}`;
+}
+
+/** Reduce every element to plain XHTML: unknown wrappers unwrapped, attributes whitelisted. */
+function normalizeElements(root: HTMLElement, keep: WeakSet<Element>): void {
+	for (const el of Array.from(root.querySelectorAll("*"))) {
+		if (!el.isConnected || insideForeign(el)) continue;
+		const tag = el.localName.toLowerCase();
+		if (DROP_ELEMENTS.has(tag)) {
+			el.remove();
+			continue;
+		}
+		const keepDiv = (tag === "div" || tag === "span") && (keep.has(el) || el.classList.contains("embed-missing"));
+		if (!KEEP_ELEMENTS.has(tag) && !keepDiv) {
+			unwrap(el);
+			continue;
+		}
+		if (tag === "svg" || tag === "math") continue;
+
+		const allowed = new Set([...KEEP_ATTRIBUTES["*"], ...(KEEP_ATTRIBUTES[tag] ?? [])]);
+		const classes = Array.from(el.classList).filter((c) => KEEP_CLASSES.has(c));
+		for (const attr of Array.from(el.attributes)) {
+			if (attr.name === "class") continue;
+			if (!allowed.has(attr.name)) el.removeAttribute(attr.name);
+		}
+		if (classes.length) el.setAttribute("class", classes.join(" "));
+		else el.removeAttribute("class");
+		// XML ids must be NCNames; Obsidian's are, a pasted raw-HTML one may not be.
+		if (el.id && !/^[A-Za-z_][\w.-]*$/.test(el.id)) el.removeAttribute("id");
+	}
+}
+
+interface ChapterNodes {
+	title: string;
+	box: HTMLElement;
+}
+
+/** Split at every H1 — each gets its own file, so it starts on a fresh page on the device. */
+function splitChapters(root: HTMLElement, bookTitle: string): ChapterNodes[] {
+	const doc = root.ownerDocument;
+	const chapters: ChapterNodes[] = [];
+	let current: ChapterNodes | null = null;
+	for (const node of Array.from(root.childNodes)) {
+		const isH1 = node instanceof Element && node.localName === "h1";
+		if (isH1 || !current) {
+			if (!isH1 && node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) continue;
+			current = { title: isH1 ? node.textContent?.trim() || bookTitle : bookTitle, box: doc.createElement("div") };
+			chapters.push(current);
+		}
+		current.box.appendChild(node);
+	}
+	return chapters.filter((c) => c.box.textContent?.trim() || c.box.querySelector("img, svg, math"));
+}
+
+/** A fragment link whose target ended up in another chapter file needs that file name. */
+function fixFragmentLinks(chapters: ChapterNodes[], hrefs: string[]): void {
+	const fileOf = new Map<string, string>();
+	chapters.forEach((c, i) => {
+		for (const el of Array.from(c.box.querySelectorAll("[id]"))) fileOf.set(el.id, hrefs[i]);
+	});
+	chapters.forEach((c, i) => {
+		for (const a of Array.from(c.box.querySelectorAll('a[href^="#"]'))) {
+			const id = decodeURIComponent((a.getAttribute("href") ?? "").slice(1));
+			const file = fileOf.get(id);
+			if (!file) unwrap(a);
+			else if (file !== hrefs[i]) a.setAttribute("href", `${file}#${id}`);
+		}
+	});
+}
+
+function serializeChildren(box: HTMLElement): string {
+	const serializer = new XMLSerializer();
+	return Array.from(box.childNodes)
+		.map((n) => serializer.serializeToString(n))
+		.join("")
+		// XMLSerializer repeats the XHTML namespace on every top-level node; the
+		// document root already declares it.
+		.replace(/ xmlns="http:\/\/www\.w3\.org\/1999\/xhtml"/g, "");
+}
+
+/** A frontmatter `lang` that is not a valid BCP 47 tag must not abort the export. */
+function localDate(d: Date, language: string): string {
+	try {
+		return d.toLocaleDateString(language);
+	} catch {
+		return d.toISOString().slice(0, 10);
+	}
+}
+
+/** Render `file` and write `<epubExportFolder>/<title>.epub` (plus the external copy, if set). */
+export async function exportNoteToEpub(
+	app: App,
+	settings: BooxSyncSettings,
+	file: TFile,
+	writeExternal?: (folder: string, name: string, data: Uint8Array) => Promise<string>
+): Promise<EpubExportResult> {
+	const raw = await app.vault.cachedRead(file);
+	const markdown = raw.slice(getFrontMatterInfo(raw).contentStart);
+	const fm = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
+	const title = frontmatterString(fm.title) ?? file.basename;
+	const author = frontmatterString(fm.author) ?? frontmatterString(fm.authors);
+	const language = frontmatterString(fm.lang) ?? frontmatterString(fm.language) ?? currentLanguage();
+
+	// Rendered off-screen but attached: Mermaid and other renderers measure layout,
+	// which a detached element does not have.
+	const stage = activeDocument.body.createDiv({ cls: "booxidian-epub-stage" });
+	const component = new Component();
+	component.load();
+	const images = new ImageCollector(app, file.path);
+	const keep = new WeakSet<Element>();
+	let chapters: ChapterNodes[];
+	try {
+		const restoreMath = await captureMathSources();
+		try {
+			const rendered = settle(stage);
+			await MarkdownRenderer.render(app, markdown, stage, file.path, component);
+			await rendered;
+			await settle(stage, 300, 4000);
+		} finally {
+			restoreMath();
+		}
+
+		stage.querySelectorAll(CHROME_SELECTOR).forEach((el) => el.remove());
+		inlineSvgStyles(stage);
+		await replaceEmbeds(stage, images);
+		replaceMath(stage);
+		replaceCallouts(stage, keep);
+		replaceTasks(stage);
+		replaceDetails(stage);
+		assignHeadingIds(stage);
+		rewriteLinks(stage);
+		normalizeElements(stage, keep);
+		chapters = splitChapters(stage, title);
+	} finally {
+		component.unload();
+		stage.remove();
+	}
+
+	const hrefs = chapters.map((_, i) => `chapter-${i + 1}.xhtml`);
+	fixFragmentLinks(chapters, hrefs);
+
+	const toc: EpubTocEntry[] = [];
+	const epubChapters: EpubChapter[] = chapters.map((c, i) => {
+		for (const h of Array.from(c.box.querySelectorAll("h1, h2, h3"))) {
+			const text = h.textContent?.trim();
+			if (text) toc.push({ title: text, href: `${hrefs[i]}#${h.id}`, level: Number(h.localName[1]) });
+		}
+		return { href: hrefs[i], title: c.title, body: serializeChildren(c.box) };
+	});
+	if (epubChapters.length === 0) {
+		epubChapters.push({ href: "chapter-1.xhtml", title, body: "<p></p>" });
+	}
+
+	const now = new Date();
+	const data = await buildEpub({
+		title,
+		author,
+		language,
+		identifier: await stableUuid(`booxidian:${file.path}`),
+		modified: now,
+		chapters: epubChapters,
+		toc,
+		resources: images.resources,
+		titlePageNote: localDate(now, language),
+	});
+
+	const folder = normalizePath(settings.epubExportFolder || "Boox/ePub");
+	await ensureFolder(app, folder);
+	const name = `${sanitizeFileName(title)}.epub`;
+	const vaultPath = normalizePath(`${folder}/${name}`);
+	// Re-exporting the same note replaces its book instead of piling up copies.
+	const existing = app.vault.getAbstractFileByPath(vaultPath);
+	if (existing instanceof TFile) await app.vault.modifyBinary(existing, data.slice().buffer);
+	else await app.vault.createBinary(vaultPath, data.slice().buffer);
+
+	let externalPath: string | undefined;
+	const external = settings.epubExternalFolder.trim();
+	if (external && writeExternal) externalPath = await writeExternal(external, name, data);
+
+	return { vaultPath, externalPath, skippedImages: images.skipped };
+}

@@ -21,6 +21,14 @@ const EN = {
 	"ribbon.scan": "Scan Boox watch folder",
 	"menu.import": "Import as Boox export",
 	"menu.retranscribe": "Re-transcribe (Booxidian)",
+	"cmd.exportEpub": "Export active note as ePub",
+	"menu.exportEpub": "Export as ePub (Booxidian)",
+	"notice.epubExporting": "Booxidian: building ePub for {name}…",
+	"notice.epubDone": "Booxidian: ePub saved to {path}.",
+	"notice.epubDoneExternal": "Booxidian: ePub saved to {path} and copied to {external}.",
+	"notice.epubSkippedImages": "Booxidian: {count} image(s) could not be included (remote or unsupported).",
+	"notice.epubFailed": "Booxidian: ePub export failed ({error}).",
+	"notice.epubExternalFailed": "Booxidian: ePub saved in the vault, but the copy to the external folder failed ({error}).",
 
 	// notices
 	"notice.noWatchFolder": "Booxidian: no watch folder set. Configure it in the plugin settings.",
@@ -144,6 +152,13 @@ const EN = {
 	"set.maxEdge.desc": "Longest edge the page is rendered to before the model reads it (512–4096). Higher = sharper handwriting and fewer mistakes, best for local models. Lower = fewer vision tokens and lower cost — cloud providers shrink images past ~1568 px anyway.",
 	"set.suppressThinking.name": "Suppress thinking (local reasoning models)",
 	"set.suppressThinking.desc": "Reasoning models (e.g. Qwen3) can spend minutes thinking before they answer — enough to hit the timeout. On is fast and safe; turn it off for the model's best accuracy and raise the timeout to match.",
+	"set.section.epub": "ePub export",
+	"set.epubFolder.name": "ePub export folder",
+	"set.epubFolder.desc":
+		"Vault-relative folder exported ePubs are written to. Exporting the same note again replaces its ePub.",
+	"set.epubExternal.name": "Also copy ePubs to",
+	"set.epubExternal.desc":
+		"Optional absolute folder outside the vault, e.g. a Syncthing or cloud folder that reaches your Boox. Leave empty to keep ePubs in the vault only.",
 	"set.reset.name": "Reset import history",
 	"set.reset.desc": "Forget which files were imported ({count} tracked). Re-scanning will re-import them.",
 	"set.reset.button": "Reset",
@@ -160,6 +175,14 @@ const DE: Record<Key, string> = {
 	"ribbon.scan": "Boox-Überwachungsordner scannen",
 	"menu.import": "Als Boox-Export importieren",
 	"menu.retranscribe": "Neu transkribieren (Booxidian)",
+	"cmd.exportEpub": "Aktive Notiz als ePub exportieren",
+	"menu.exportEpub": "Als ePub exportieren (Booxidian)",
+	"notice.epubExporting": "Booxidian: erstelle ePub für {name} …",
+	"notice.epubDone": "Booxidian: ePub gespeichert unter {path}.",
+	"notice.epubDoneExternal": "Booxidian: ePub gespeichert unter {path} und nach {external} kopiert.",
+	"notice.epubSkippedImages": "Booxidian: {count} Bild(er) konnten nicht übernommen werden (extern oder nicht unterstützt).",
+	"notice.epubFailed": "Booxidian: ePub-Export fehlgeschlagen ({error}).",
+	"notice.epubExternalFailed": "Booxidian: ePub im Vault gespeichert, aber die Kopie in den externen Ordner ist fehlgeschlagen ({error}).",
 
 	"notice.noWatchFolder": "Booxidian: Kein Überwachungsordner gesetzt. In den Plugin-Einstellungen konfigurieren.",
 	"notice.scanning": "Booxidian: Überwachungsordner wird gescannt…",
@@ -281,6 +304,13 @@ const DE: Record<Key, string> = {
 	"set.maxEdge.desc": "Längste Kante, auf die die Seite vor dem Modell gerendert wird (512–4096). Höher = schärfere Handschrift und weniger Fehler, ideal für lokale Modelle. Niedriger = weniger Vision-Tokens und geringere Kosten — Cloud-Anbieter verkleinern Bilder über ~1568 px ohnehin.",
 	"set.suppressThinking.name": "Denken unterdrücken (lokale Reasoning-Modelle)",
 	"set.suppressThinking.desc": "Reasoning-Modelle (z. B. Qwen3) denken mitunter minutenlang, bevor sie antworten — genug, um ins Timeout zu laufen. An ist schnell und sicher; für die beste Genauigkeit ausschalten und den Timeout entsprechend erhöhen.",
+	"set.section.epub": "ePub-Export",
+	"set.epubFolder.name": "Ordner für ePub-Exporte",
+	"set.epubFolder.desc":
+		"Vault-relativer Ordner für exportierte ePubs. Ein erneuter Export derselben Notiz ersetzt ihr ePub.",
+	"set.epubExternal.name": "ePubs zusätzlich kopieren nach",
+	"set.epubExternal.desc":
+		"Optionaler absoluter Ordner außerhalb des Vaults, z. B. ein Syncthing- oder Cloud-Ordner, der auf dem Boox ankommt. Leer lassen, um ePubs nur im Vault abzulegen.",
 	"set.reset.name": "Import-Historie zurücksetzen",
 	"set.reset.desc": "Vergessen, welche Dateien importiert wurden ({count} erfasst). Erneutes Scannen importiert sie wieder.",
 	"set.reset.button": "Zurücksetzen",
@@ -304,6 +334,11 @@ function detect(): Lang {
 /** Set the active language from the user preference ("auto" follows Obsidian). */
 export function setLanguage(pref: LangPref): void {
 	current = pref === "auto" ? detect() : pref;
+}
+
+/** The active UI language — the ePub export's fallback `dc:language`. */
+export function currentLanguage(): Lang {
+	return current;
 }
 
 /** Translate `key`, interpolating `{name}` placeholders from `vars`. */

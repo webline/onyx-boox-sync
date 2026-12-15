@@ -16,7 +16,7 @@
 
 Booxidian ist ein Obsidian-Plugin, das einen Ordner auf **Onyx-Boox**-Exporte überwacht - Lesenotiz-Markierungen, Handschrift-PDFs und annotierte PDFs - und sie automatisch in deinen Vault importiert, ohne das manuelle Umbenennen und Verschieben.
 
-Läuft auf dem Desktop und seit 1.3.0 auch mobil - einschließlich Obsidian auf dem Boox selbst. Ordner *außerhalb* des Vaults zu überwachen braucht Nodes Dateisystem und bleibt dem Desktop vorbehalten; mobil importierst du aus dem Vault heraus (überwachter Vault-Unterordner, Dateimenü oder Befehl). Die Oberfläche des Plugins und die erzeugten Notizen gibt es auf **Deutsch und Englisch** (automatisch erkannt, überschreibbar).
+Läuft auf dem Desktop und seit 1.3.0 auch mobil - einschließlich Obsidian auf dem Boox selbst. Ordner *außerhalb* des Vaults zu überwachen braucht Nodes Dateisystem und bleibt dem Desktop vorbehalten; mobil importierst du aus dem Vault heraus (überwachter Vault-Unterordner, Dateimenü oder Befehl). Und seit 1.4.0 auch umgekehrt: **jede Notiz als ePub exportieren**, um sie auf dem Boox zu lesen. Die Oberfläche des Plugins und die erzeugten Notizen gibt es auf **Deutsch und Englisch** (automatisch erkannt, überschreibbar).
 
 
 ## Warum es das gibt
@@ -93,6 +93,20 @@ Du kannst **mehrere Überwachungsordner** angeben, einen pro Zeile. Auf Wunsch *
 Alternativ, wenn du Exporte *in* deinen Vault synchronisierst, setze stattdessen einen **zu überwachenden Vault-Unterordner** - das funktioniert auch mobil.
 
 
+## Eine Notiz auf dem Boox lesen (ePub-Export)
+
+Neu in 1.4.0, und zwar in die andere Richtung: **jede Notiz als ePub exportieren** und auf dem Boox lesen. Führe **„Aktive Notiz als ePub exportieren“** aus der Befehlspalette aus, oder klicke eine Notiz mit rechts an → **Als ePub exportieren (Booxidian)**.
+
+- **Kein Pandoc, nichts zu installieren.** Obsidian selbst rendert die Notiz, daher sehen Wikilinks, eingebettete Notizen, Callouts, Fußnoten, Tabellen, Aufgabenlisten und Diagramme so aus wie in der Leseansicht.
+- **Für E-Ink gemacht.** Das ePub schreibt dem Reader weder Schrift noch Ränder noch Zeilenabstand vor, so bleiben die Einstellungen von NeoReader maßgeblich. Jede Überschrift erster Ebene (`#`) beginnt ein neues Kapitel auf einer neuen Seite, das Inhaltsverzeichnis entsteht aus den Überschriften 1-3. Code bricht um, statt über den Rand zu laufen.
+- **Bilder wandern mit ins Buch**, verkleinert auf höchstens 1600 px. Bilder aus dem Netz werden zu einem kurzen Platzhalter `[Alt-Text]`, weil das Gerät beim Lesen meist offline ist.
+- **Formeln** werden zu MathML und bleiben echter, markierbarer Text. **Diagramme** bleiben Vektorgrafiken mit fest eingetragenen Farben; ein Diagramm, das im Dark Mode exportiert wird, wird hell, damit keine blasse Schrift auf dunklen Kästen herauskommt.
+- **Links auf andere Notizen** werden zu normalem Text, weil sie auf dem Gerät ins Leere führen würden. Links auf eine Überschrift derselben Notiz funktionieren weiter.
+- **Titel, Autor und Sprache** kommen aus dem Frontmatter (`title`, `author` / `authors`, `lang`), sonst aus Dateiname und Plugin-Sprache.
+
+ePubs landen im Vault unter **`Boox/ePub`** (einstellbar). Ein erneuter Export ersetzt das ePub der Notiz, statt eine Kopie anzulegen. Auf dem Desktop kann Booxidian jedes ePub zusätzlich **in einen Ordner außerhalb des Vaults kopieren** - etwa den Syncthing-Ordner, der auf dem Boox ankommt - dann ist es ohne weiteren Schritt auf dem Gerät. Ausgegeben wird ePub 3 mit einem ePub-2-Inhaltsverzeichnis für ältere Firmware; [EPUBCheck](https://github.com/w3c/epubcheck) meldet keine Fehler und keine Warnungen. Wie alles in Booxidian läuft der Export lokal und stellt keine Netzwerkanfragen.
+
+
 ## Handschrift → Text (optional, opt-in)
 
 Handschrift wird immer als verlustfreies SVG gesichert. Darüber hinaus kann Booxidian sie mit einer von vier Engines zu Text **transkribieren** - standardmäßig aus, und es kontaktiert erst dann etwas, wenn du es aktivierst und deinen eigenen Key/Endpunkt hinterlegst. Das Plugin liefert nie einen Key mit.
@@ -144,7 +158,7 @@ _Abwägung: Apple Vision ist schnell, kostenlos und privat und exzellent bei sau
 
 ## Datenschutz & Netzwerk
 
-**Von Haus aus stellt Booxidian keine einzige Netzwerkanfrage.** Ordner überwachen, Exporte parsen und Notizen schreiben passiert alles lokal auf deiner Maschine - nichts wird hochgeladen, das Plugin funkt nirgends nach Hause. Kein Telemetrie, keine Analytics, keine Absturzberichte.
+**Von Haus aus stellt Booxidian keine einzige Netzwerkanfrage.** Ordner überwachen, Exporte parsen, Notizen schreiben und ePubs exportieren passiert alles lokal auf deiner Maschine - nichts wird hochgeladen, das Plugin funkt nirgends nach Hause. Kein Telemetrie, keine Analytics, keine Absturzberichte.
 
 Das **Einzige**, was deine Maschine je verlässt, ist die optionale Handschrift-Transkription, und auch nur, wenn du sie aktivierst (standardmäßig aus) und einen **Cloud**-Anbieter wählst. Jede Anfrage sendet ein gerendertes PNG der Seite, die von dir gewählte Modell-ID und deinen eigenen API-Key (als Authorization-Header) - sonst nichts. Bei einer Notizbuchseite zeigt das Bild nur deine Handschrift; bei einem **annotierten Dokument oder Formular zeigt es auch die gedruckte Seite**, weil sich die Handschrift darauf bezieht - denk daran, bevor du vertrauliche Dokumente an einen Cloud-Anbieter schickst, oder nimm eine lokale Engine. Es wird eine Anfrage pro transkribierter Seite gestellt; ein untätiges Plugin sendet nichts.
 

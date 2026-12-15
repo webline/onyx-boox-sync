@@ -20,6 +20,7 @@ import { importBooxPdfWithNotice, retranscribeActiveNote } from "./importer/impo
 // the module itself is loaded on demand (desktop only) — see loadWatcherModule().
 import type { FolderWatcher } from "./watcher/folder-watcher";
 import { pdf2macmdApi } from "./transcribe/transcribe-handwriting";
+import { exportNoteToEpub } from "./export/note-to-epub";
 import { t, setLanguage } from "./i18n";
 import { LOGO_DATA_URI } from "./logo";
 
@@ -76,8 +77,19 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 			},
 		});
 
+		this.addCommand({
+			id: "export-active-note-epub",
+			name: t("cmd.exportEpub"),
+			checkCallback: (checking: boolean) => {
+				const file = this.app.workspace.getActiveFile();
+				if (!file || file.extension.toLowerCase() !== "md") return false;
+				if (!checking) void this.exportEpub(file);
+				return true;
+			},
+		});
+
 		// Right-click any file → import it as a Boox export; markdown notes also
-		// get a re-transcribe action (re-runs the vision model on an existing note).
+		// get re-transcribe and ePub export actions.
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu, file) => {
 				if (!(file instanceof TFile)) return;
@@ -93,6 +105,12 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 							.setTitle(t("menu.retranscribe"))
 							.setIcon("refresh-cw")
 							.onClick(() => void this.retranscribeActive(file))
+					);
+					menu.addItem((item) =>
+						item
+							.setTitle(t("menu.exportEpub"))
+							.setIcon("book-down")
+							.onClick(() => void this.exportEpub(file))
 					);
 				}
 			})
@@ -164,6 +182,35 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 			return;
 		}
 		new Notice(t("notice.retxStarted", { count }));
+	}
+
+	/** Export a note as an ePub; the external copy is desktop-only and best effort. */
+	async exportEpub(file: TFile): Promise<void> {
+		new Notice(t("notice.epubExporting", { name: file.basename }));
+		const mod = await loadWatcherModule();
+		let externalError: string | null = null;
+		const writeExternal = mod
+			? async (folder: string, name: string, data: Uint8Array): Promise<string> => {
+					try {
+						return await mod.writeExternalFile(folder, name, data);
+					} catch (e) {
+						// The vault copy already exists, so this must not fail the export.
+						externalError = e instanceof Error ? e.message : String(e);
+						return "";
+					}
+				}
+			: undefined;
+		try {
+			const result = await exportNoteToEpub(this.app, this.settings, file, writeExternal);
+			if (externalError) new Notice(t("notice.epubExternalFailed", { error: externalError }));
+			else if (result.externalPath)
+				new Notice(t("notice.epubDoneExternal", { path: result.vaultPath, external: result.externalPath }));
+			else new Notice(t("notice.epubDone", { path: result.vaultPath }));
+			if (result.skippedImages > 0) new Notice(t("notice.epubSkippedImages", { count: result.skippedImages }));
+		} catch (e) {
+			console.error("Booxidian: ePub export failed", e);
+			new Notice(t("notice.epubFailed", { error: e instanceof Error ? e.message : String(e) }));
+		}
 	}
 
 	/**
@@ -392,6 +439,13 @@ class BooxSyncSettingTab extends PluginSettingTab {
 				visible: () => this.showAdvancedTx,
 				control: { type: "number", key: "transcriptionTimeoutSec", min: 30, max: 1800, placeholder: "300" } },
 
+			{ name: t("set.section.epub"),
+				render: (setting) => { setting.setName(t("set.section.epub")).setHeading(); } },
+			{ name: t("set.epubFolder.name"), desc: t("set.epubFolder.desc"),
+				control: { type: "text", key: "epubExportFolder", placeholder: "Boox/ePub" } },
+			{ name: t("set.epubExternal.name"), desc: t("set.epubExternal.desc"), visible: desktop,
+				control: { type: "text", key: "epubExternalFolder", placeholder: "/Users/you/Sync/Boox/Books" } },
+
 			{ name: t("set.reset.name"), desc: t("set.reset.desc", { count: s.processedHashes.length }),
 				render: (setting) => this.renderReset(setting) },
 
@@ -456,6 +510,14 @@ class BooxSyncSettingTab extends PluginSettingTab {
 			}
 			case "importFolder":
 				s.importFolder = String(value).trim() || "Boox";
+				await this.plugin.saveSettings();
+				return;
+			case "epubExportFolder":
+				s.epubExportFolder = String(value).trim() || "Boox/ePub";
+				await this.plugin.saveSettings();
+				return;
+			case "epubExternalFolder":
+				s.epubExternalFolder = String(value).trim();
 				await this.plugin.saveSettings();
 				return;
 			case "pdfAttachmentFolder":

@@ -154,3 +154,15 @@ export class FolderWatcher {
 		this.debounce.clear();
 	}
 }
+
+/**
+ * Write `data` as `<folder>/<name>`, replacing a file of that name. Used by the ePub
+ * export for its optional copy outside the vault; lives here because this module is
+ * the one place allowed to touch Node's fs (loaded on demand, desktop only).
+ */
+export async function writeExternalFile(folder: string, name: string, data: Uint8Array): Promise<string> {
+	await fs.promises.mkdir(folder, { recursive: true });
+	const target = path.join(folder, name);
+	await fs.promises.writeFile(target, data);
+	return target;
+}

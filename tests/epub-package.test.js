@@ -1,0 +1,131 @@
+/*
+ * Tests for the ePub writer: ZIP container layout, package documents, navigation.
+ * Run with: npm test
+ *
+ * The packaging code is DOM-free, so it runs under Node. The archive is read back
+ * with zlib to prove it is a real ZIP, not just bytes that look plausible.
+ * Copyright (c) 2026 Detlef Beyer. MIT License.
+ */
+
+import assert from "node:assert";
+import { test } from "node:test";
+import { inflateRawSync } from "node:zlib";
+import { bundleFromSource } from "./helpers/bundle.js";
+
+const mod = await bundleFromSource(
+	`export { buildEpub, nestToc, stableUuid, escapeXml } from "./src/export/epub-package";
+	 export { buildZip, crc32 } from "./src/export/zip";`,
+	"epub-"
+);
+
+/** Minimal ZIP reader over the central directory. */
+function readZip(buf) {
+	const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+	const eocd = buf.length - 22;
+	assert.strictEqual(view.getUint32(eocd, true), 0x06054b50, "end of central directory");
+	const count = view.getUint16(eocd + 10, true);
+	let p = view.getUint32(eocd + 16, true);
+	const entries = [];
+	for (let i = 0; i < count; i++) {
+		assert.strictEqual(view.getUint32(p, true), 0x02014b50);
+		const method = view.getUint16(p + 10, true);
+		const crc = view.getUint32(p + 16, true);
+		const csize = view.getUint32(p + 20, true);
+		const size = view.getUint32(p + 24, true);
+		const nlen = view.getUint16(p + 28, true);
+		const offset = view.getUint32(p + 42, true);
+		const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nlen));
+		const lnlen = view.getUint16(offset + 26, true);
+		const lextra = view.getUint16(offset + 28, true);
+		const start = offset + 30 + lnlen + lextra;
+		const raw = buf.subarray(start, start + csize);
+		const data = method === 8 ? new Uint8Array(inflateRawSync(raw)) : raw;
+		assert.strictEqual(data.length, size, `${name} size`);
+		assert.strictEqual(mod.crc32(data), crc, `${name} crc`);
+		entries.push({ name, method, offset, extra: lextra, data });
+		p += 46 + nlen;
+	}
+	return entries;
+}
+
+const text = (e) => new TextDecoder().decode(e.data);
+
+test("crc32 matches the reference value", () => {
+	assert.strictEqual(mod.crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
+});
+
+test("stableUuid is deterministic and RFC 4122 v5-shaped", async () => {
+	const a = await mod.stableUuid("booxidian:Notes/A.md");
+	assert.strictEqual(a, await mod.stableUuid("booxidian:Notes/A.md"));
+	assert.notStrictEqual(a, await mod.stableUuid("booxidian:Notes/B.md"));
+	assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+test("nestToc nests by level and tolerates level jumps", () => {
+	const tree = mod.nestToc([
+		{ title: "A", href: "c1#a", level: 1 },
+		{ title: "A.1", href: "c1#b", level: 3 },
+		{ title: "A.2", href: "c1#c", level: 2 },
+		{ title: "B", href: "c2#d", level: 1 },
+	]);
+	assert.deepStrictEqual(
+		tree.map((n) => [n.entry.title, n.children.map((c) => c.entry.title)]),
+		[["A", ["A.1", "A.2"]], ["B", []]]
+	);
+});
+
+test("ePub container: mimetype first, stored, no extra field", async () => {
+	const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+	const epub = await mod.buildEpub({
+		title: "Notiz & <Test>",
+		author: "Detlef",
+		language: "de",
+		identifier: await mod.stableUuid("x"),
+		modified: new Date("2026-12-15T10:00:00Z"),
+		chapters: [
+			{ href: "chapter-1.xhtml", title: "Eins", body: '<h1 id="h-1">Eins</h1><p>Hallo ä</p>' },
+			{ href: "chapter-2.xhtml", title: "Zwei", body: '<h1 id="h-2">Zwei</h1><svg xmlns="http://www.w3.org/2000/svg"></svg>' },
+		],
+		toc: [
+			{ title: "Eins", href: "chapter-1.xhtml#h-1", level: 1 },
+			{ title: "Zwei", href: "chapter-2.xhtml#h-2", level: 1 },
+		],
+		resources: [{ href: "images/img-1.png", mediaType: "image/png", data: png }],
+	});
+	const entries = readZip(epub);
+	assert.strictEqual(entries[0].name, "mimetype");
+	assert.strictEqual(entries[0].method, 0);
+	assert.strictEqual(entries[0].offset, 0);
+	assert.strictEqual(entries[0].extra, 0);
+	assert.strictEqual(text(entries[0]), "application/epub+zip");
+	// The literal bytes readers sniff for at offset 30.
+	assert.strictEqual(new TextDecoder().decode(epub.subarray(30, 58)), "mimetypeapplication/epub+zip");
+
+	const byName = Object.fromEntries(entries.map((e) => [e.name, e]));
+	assert.match(text(byName["META-INF/container.xml"]), /full-path="OEBPS\/content.opf"/);
+
+	const opf = text(byName["OEBPS/content.opf"]);
+	assert.match(opf, /<dc:title>Notiz &amp; &lt;Test&gt;<\/dc:title>/);
+	assert.match(opf, /<dc:language>de<\/dc:language>/);
+	assert.match(opf, /<meta property="dcterms:modified">2026-12-15T10:00:00Z<\/meta>/);
+	assert.match(opf, /href="chapter-2.xhtml" media-type="application\/xhtml\+xml" properties="svg"/);
+	assert.doesNotMatch(opf, /href="chapter-1.xhtml"[^>]*properties/);
+	assert.match(opf, /href="images\/img-1.png" media-type="image\/png"/);
+	assert.match(opf, /<itemref idref="titlepage"\/>\s*<itemref idref="chap-1"\/>\s*<itemref idref="chap-2"\/>/);
+
+	assert.match(text(byName["OEBPS/nav.xhtml"]), /<a href="chapter-2.xhtml#h-2">Zwei<\/a>/);
+	assert.match(text(byName["OEBPS/toc.ncx"]), /<content src="chapter-1.xhtml#h-1"\/>/);
+	assert.match(text(byName["OEBPS/chapter-1.xhtml"]), /<p>Hallo ä<\/p>/);
+	assert.deepStrictEqual(Array.from(byName["OEBPS/images/img-1.png"].data), Array.from(png));
+});
+
+test("invertLightness mirrors lightness and keeps hue", async () => {
+	const { invertLightness } = await bundleFromSource(`export { invertLightness } from "./src/export/color";`, "color-");
+	assert.strictEqual(invertLightness("rgb(40, 40, 40)"), "rgb(215, 215, 215)");
+	assert.strictEqual(invertLightness("rgb(255, 255, 255)"), "rgb(0, 0, 0)");
+	assert.strictEqual(invertLightness("rgba(0, 0, 0, 0.5)"), "rgba(255, 255, 255, 0.5)");
+	// Dark blue becomes light blue, not grey or orange.
+	const [r, g, b] = invertLightness("rgb(20, 40, 120)").match(/\d+/g).map(Number);
+	assert.ok(b > r && b > g && r > 100, `got ${r},${g},${b}`);
+	assert.strictEqual(invertLightness("none"), "none");
+});

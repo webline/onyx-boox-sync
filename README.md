@@ -22,7 +22,7 @@
 
 Booxidian is an Obsidian plugin that watches a folder for **Onyx Boox** exports - reading-note highlights, handwriting PDFs, and annotated PDFs - and imports them into your vault automatically, without the manual rename-and-move dance.
 
-Runs on desktop and, since 1.3.0, on mobile - including Obsidian on the Boox itself. Watching folders *outside* the vault needs Node's filesystem and is desktop-only; on mobile you import from inside the vault (watched vault subfolder, file menu or command). The plugin's UI and the notes it writes are available in **English and German** (auto-detected, overridable).
+Runs on desktop and, since 1.3.0, on mobile - including Obsidian on the Boox itself. Watching folders *outside* the vault needs Node's filesystem and is desktop-only; on mobile you import from inside the vault (watched vault subfolder, file menu or command). And the other way round, since 1.4.0: **export any note as an ePub** to read on the Boox. The plugin's UI and the notes it writes are available in **English and German** (auto-detected, overridable).
 
 
 ## Why this exists
@@ -99,6 +99,20 @@ You can list **several watch folders**, one per line. Optionally, Booxidian **mo
 Alternatively, if you sync exports *into* your vault, set a **vault subfolder to watch** instead - this also works on mobile.
 
 
+## Reading a note on the Boox (ePub export)
+
+New in 1.4.0, and the other way round: **export any note as an ePub** and read it on the Boox. Run **"Export active note as ePub"** from the command palette, or right-click a note → **Export as ePub (Booxidian)**.
+
+- **No Pandoc, nothing to install.** The note is rendered by Obsidian itself, so wikilinks, embedded notes, callouts, footnotes, tables, task lists and diagrams come out the way they look in reading view.
+- **Made for e-ink.** No fonts, margins or line spacing are forced on the reader, so NeoReader's own settings stay in charge. Every top-level heading (`#`) starts a new chapter on a fresh page, and the table of contents is built from headings 1-3. Code wraps instead of running off the page.
+- **Images travel with the book**, scaled to at most 1600 px. Remote images become a short `[alt text]` placeholder, because the device is usually offline while you read.
+- **Formulas** become MathML, so they stay real, selectable text. **Diagrams** are kept as vector graphics with their colours fixed in place; a diagram exported from dark mode is turned light, so it does not end up as pale ink on dark boxes.
+- **Links to other notes** become plain text, since they would lead nowhere on the device. Links to a heading in the same note still work.
+- **Title, author and language** come from the frontmatter (`title`, `author` / `authors`, `lang`), otherwise from the file name and the plugin language.
+
+ePubs are written to **`Boox/ePub`** in your vault (configurable). Exporting a note again replaces its ePub instead of adding a copy. On desktop you can also have every ePub **copied to a folder outside the vault** - for example the Syncthing folder that reaches your Boox - so it arrives on the device without another step. The output is ePub 3 with an ePub 2 table of contents for older firmware, and passes [EPUBCheck](https://github.com/w3c/epubcheck) without errors or warnings. Like everything else in Booxidian, the export runs locally and makes no network requests.
+
+
 ## Handwriting → text (optional, opt-in)
 
 Handwriting is always saved as a lossless SVG. On top of that, Booxidian can **transcribe** it to text with one of four engines - off by default, and it only contacts anything once you enable it and provide your own key/endpoint. The plugin never ships a key.
@@ -150,7 +164,7 @@ _Trade-off: Apple Vision is fast, free and private, and excellent for clean hand
 
 ## Privacy & network
 
-**Out of the box, Booxidian makes zero network requests.** Watching folders, parsing exports, and writing notes all happen locally on your machine - nothing is uploaded, and the plugin phones no home. There is no telemetry, no analytics, and no crash reporting.
+**Out of the box, Booxidian makes zero network requests.** Watching folders, parsing exports, writing notes and exporting ePubs all happen locally on your machine - nothing is uploaded, and the plugin phones no home. There is no telemetry, no analytics, and no crash reporting.
 
 The **only** thing that ever leaves your machine is optional handwriting transcription, and only when you enable it (off by default) and pick a **cloud** provider. Each request sends one rendered PNG image of the page, the model id you chose, and your own API key (as the authorization header) - nothing else. For a notebook page the image shows only your handwriting; for an **annotated document or form it shows the printed page as well**, because that is what the handwriting refers to - keep this in mind before sending confidential documents to a cloud provider, or use a local engine. One request is made per transcribed page; an idle plugin sends nothing.
 

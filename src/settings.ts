@@ -106,6 +106,16 @@ export interface BooxSyncSettings {
 	 * (pair with a higher timeout). Local provider only.
 	 */
 	localSuppressThinking: boolean;
+
+	// --- ePub export ---
+
+	/** Vault-relative folder exported ePubs are written to. */
+	epubExportFolder: string;
+	/**
+	 * Optional absolute folder outside the vault (Syncthing / cloud folder that reaches
+	 * the device) that receives a copy of every exported ePub. Desktop only.
+	 */
+	epubExternalFolder: string;
 }
 
 export const DEFAULT_SETTINGS: BooxSyncSettings = {
@@ -146,6 +156,8 @@ export const DEFAULT_SETTINGS: BooxSyncSettings = {
 	transcriptionTimeoutSec: 300,
 	transcriptionMaxEdge: 2048,
 	localSuppressThinking: true,
+	epubExportFolder: "Boox/ePub",
+	epubExternalFolder: "",
 };
 
 /** The configured external watch folders (one per line, blanks ignored). */

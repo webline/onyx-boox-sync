@@ -27,6 +27,7 @@ declare module "fs" {
 		function readdir(path: string): Promise<string[]>;
 		function mkdir(path: string, options?: { recursive?: boolean }): Promise<string | undefined>;
 		function rename(oldPath: string, newPath: string): Promise<void>;
+		function writeFile(path: string, data: Uint8Array): Promise<void>;
 	}
 }
 
