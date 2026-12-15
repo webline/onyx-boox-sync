@@ -56,6 +56,28 @@ export function escapeXml(s: string): string {
 		.replace(/'/g, "&apos;");
 }
 
+/** Properties are not rendered as Markdown, so link syntax would reach the book verbatim. */
+function stripLinks(s: string): string {
+	return s
+		.replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, target: string, alias?: string) => {
+			if (alias?.trim()) return alias.trim();
+			const [path, heading] = target.split("#");
+			return (path.split("/").pop() || heading || "").replace(/\.md$/i, "").trim();
+		})
+		.replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.trim();
+}
+
+/** A frontmatter value as plain book metadata; lists are joined with commas. */
+export function frontmatterString(value: unknown): string | undefined {
+	// An unquoted `author: [[Name]]` is a nested YAML list, not a string.
+	if (Array.isArray(value)) {
+		const parts = value.map(frontmatterString).filter((p): p is string => !!p);
+		return parts.length ? parts.join(", ") : undefined;
+	}
+	return typeof value === "string" ? stripLinks(value) || undefined : undefined;
+}
+
 /** A name-based UUID (SHA-1, RFC 4122 v5 layout) — stable per input string. */
 export async function stableUuid(input: string): Promise<string> {
 	const digest = new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(input)));
@@ -70,15 +92,18 @@ export async function stableUuid(input: string): Promise<string> {
  * E-ink oriented: no font-family, no absolute font sizes, no body margin and no
  * line-height, so NeoReader's own font and spacing settings stay in charge; pure
  * black/grey, no colour cues that vanish on a greyscale panel; code wraps instead of
- * running off a page that cannot scroll.
+ * running off a page that cannot scroll. Left-aligned, because justified text tears
+ * wide gaps into the short lines of a phone-sized Boox (Palma). Set on the blocks too:
+ * a reader rule for p would beat the value inherited from body.
  */
 export const EPUB_CSS = `@charset "UTF-8";
-body { text-align: justify; hyphens: auto; -webkit-hyphens: auto; -epub-hyphens: auto; widows: 2; orphans: 2; }
-h1, h2, h3, h4, h5, h6 { text-align: left; hyphens: manual; -webkit-hyphens: manual; line-height: 1.2; page-break-after: avoid; break-after: avoid; margin: 1.2em 0 0.5em; }
+body { text-align: left; hyphens: auto; -webkit-hyphens: auto; -epub-hyphens: auto; widows: 2; orphans: 2; }
+h1, h2, h3, h4, h5, h6 { text-align: left; hyphens: manual; -webkit-hyphens: manual; -epub-hyphens: manual; page-break-after: avoid; break-after: avoid; margin: 1.2em 0 0.5em; }
 h1 { font-size: 1.6em; }
 h2 { font-size: 1.35em; }
 h3 { font-size: 1.15em; }
 h4, h5, h6 { font-size: 1em; }
+p, li, dd, blockquote { text-align: left; }
 p { margin: 0 0 0.7em; }
 a { color: inherit; text-decoration: underline; }
 img { display: block; max-width: 100%; height: auto; margin: 0.5em auto; page-break-inside: avoid; break-inside: avoid; }
@@ -101,7 +126,7 @@ li.task { list-style: none; margin-left: -1.2em; }
 .footnotes { font-size: 0.85em; border-top: 1px solid #000; margin-top: 2em; padding-top: 0.5em; }
 .footnotes > hr { display: none; }
 .titlepage { text-align: center; margin-top: 30%; }
-.titlepage h1 { font-size: 2em; text-align: center; }
+.titlepage h1 { font-size: 1.5em; text-align: center; }
 .titlepage .author { font-size: 1.2em; margin-top: 1em; text-align: center; }
 .titlepage .note { font-size: 0.85em; margin-top: 3em; text-align: center; }
 `;

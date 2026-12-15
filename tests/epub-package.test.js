@@ -13,7 +13,7 @@ import { inflateRawSync } from "node:zlib";
 import { bundleFromSource } from "./helpers/bundle.js";
 
 const mod = await bundleFromSource(
-	`export { buildEpub, nestToc, stableUuid, escapeXml } from "./src/export/epub-package";
+	`export { buildEpub, nestToc, stableUuid, escapeXml, frontmatterString, EPUB_CSS } from "./src/export/epub-package";
 	 export { buildZip, crc32 } from "./src/export/zip";`,
 	"epub-"
 );
@@ -52,6 +52,23 @@ const text = (e) => new TextDecoder().decode(e.data);
 
 test("crc32 matches the reference value", () => {
 	assert.strictEqual(mod.crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
+});
+
+test("frontmatterString reduces links to their visible text", () => {
+	const f = mod.frontmatterString;
+	assert.strictEqual(f(["[[Miko Craft]]"]), "Miko Craft");
+	assert.strictEqual(f([["Miko Craft"]]), "Miko Craft", "unquoted [[…]] in YAML");
+	assert.strictEqual(f(["[[People/Ann Lee]]", "[[bob|Bob B.]]", "Cy"]), "Ann Lee, Bob B., Cy");
+	assert.strictEqual(f("[[Notes/A.md#Part 1]]"), "A");
+	assert.strictEqual(f("[Ann](https://example.com)"), "Ann");
+	assert.strictEqual(f(" Title [draft] "), "Title [draft]");
+	assert.strictEqual(f("  "), undefined);
+	assert.strictEqual(f([]), undefined);
+	assert.strictEqual(f(undefined), undefined);
+});
+
+test("stylesheet leaves line spacing to the reader", () => {
+	assert.doesNotMatch(mod.EPUB_CSS, /line-height/);
 });
 
 test("stableUuid is deterministic and RFC 4122 v5-shaped", async () => {

@@ -15,7 +15,7 @@ import { BooxSyncSettings } from "../settings";
 import { ensureFolder } from "../importer/import";
 import { sanitizeFileName } from "../importer/render-note";
 import { currentLanguage, t } from "../i18n";
-import { EpubChapter, EpubResource, EpubTocEntry, buildEpub, stableUuid } from "./epub-package";
+import { EpubChapter, EpubResource, EpubTocEntry, buildEpub, frontmatterString, stableUuid } from "./epub-package";
 import { invertLightness, luminance } from "./color";
 import { lightVariant } from "./remote";
 
@@ -29,6 +29,9 @@ export interface EpubExportResult {
 
 /** Longest image edge in the book. Boox panels top out around 1872 px; more only bloats the file. */
 const MAX_IMAGE_EDGE = 1600;
+
+/** PNGs below this size are kept as they are; converting them gains nothing noticeable. */
+const PNG_KEEP_BYTES = 100 * 1024;
 
 const MIME_EXTENSIONS: Record<string, string> = {
 	"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/svg+xml": "svg",
@@ -115,15 +118,6 @@ function insideForeign(el: Element): boolean {
 	return !!parent && !!parent.closest("svg, math");
 }
 
-function frontmatterString(value: unknown): string | undefined {
-	if (typeof value === "string" && value.trim()) return value.trim();
-	if (Array.isArray(value)) {
-		const parts = value.filter((v): v is string => typeof v === "string" && !!v.trim());
-		if (parts.length) return parts.map((p) => p.trim()).join(", ");
-	}
-	return undefined;
-}
-
 function canvasToBytes(canvas: HTMLCanvasElement, type: string): Promise<Uint8Array | null> {
 	return new Promise((resolve) => {
 		canvas.toBlob(
@@ -139,8 +133,8 @@ function canvasToBytes(canvas: HTMLCanvasElement, type: string): Promise<Uint8Ar
 
 /**
  * Bring an image into a shape NeoReader handles well: PNG/JPEG/GIF/SVG pass through
- * when small enough; large rasters are scaled down; WebP/AVIF/BMP are re-encoded,
- * because ePub reading systems are only required to support the core image types.
+ * when small enough; large rasters are scaled down; photos stored as PNG become JPEG;
+ * WebP/AVIF/BMP are re-encoded, because ePub reading systems are only required to support the core image types.
  */
 async function prepareImage(
 	bytes: Uint8Array,
@@ -161,7 +155,7 @@ async function prepareImage(
 		return null;
 	}
 	const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
-	if (scale === 1 && isPng) return { data: bytes, mediaType: "image/png", ext };
+	if (scale === 1 && isPng && bytes.length <= PNG_KEEP_BYTES) return { data: bytes, mediaType: "image/png", ext };
 	if (scale === 1 && isJpeg) return { data: bytes, mediaType: "image/jpeg", ext: "jpg" };
 
 	const canvas = activeDocument.createElement("canvas");
@@ -169,18 +163,22 @@ async function prepareImage(
 	canvas.height = Math.max(1, Math.round(bitmap.height * scale));
 	const ctx = canvas.getContext("2d");
 	if (!ctx) return null;
-	// PNG keeps line art and screenshots crisp; everything else becomes JPEG on white,
-	// since transparency turns black in JPEG and means nothing on paper-white e-ink.
-	const type = isPng ? "image/png" : "image/jpeg";
-	if (!isPng) {
-		ctx.fillStyle = "#ffffff";
-		ctx.fillRect(0, 0, canvas.width, canvas.height);
-	}
 	ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 	bitmap.close();
-	const data = await canvasToBytes(canvas, type);
-	if (!data) return null;
-	return { data, mediaType: type, ext: isPng ? "png" : "jpg" };
+	const png = !isPng ? null : scale === 1 ? bytes : await canvasToBytes(canvas, "image/png");
+
+	// JPEG on white: transparency turns black in JPEG and means nothing on paper-white e-ink.
+	ctx.globalCompositeOperation = "destination-over";
+	ctx.fillStyle = "#ffffff";
+	ctx.fillRect(0, 0, canvas.width, canvas.height);
+	const jpeg = await canvasToBytes(canvas, "image/jpeg");
+
+	// PNG keeps line art and screenshots crisp and compresses them well
+	// (measured: JPEG saves about half). Photos shrink to a tenth, so a quarter tells them apart.
+	if (png && (!jpeg || png.length <= PNG_KEEP_BYTES || jpeg.length * 4 >= png.length)) {
+		return { data: png, mediaType: "image/png", ext: "png" };
+	}
+	return jpeg ? { data: jpeg, mediaType: "image/jpeg", ext: "jpg" } : null;
 }
 
 interface Fetched {
