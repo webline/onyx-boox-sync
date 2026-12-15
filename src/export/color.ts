@@ -33,3 +33,14 @@ export function invertLightness(css: string): string {
 	const out = [r1, g1, b1].map((v) => Math.round(Math.min(1, Math.max(0, v + o)) * 255));
 	return m[4] !== undefined ? `rgba(${out.join(", ")}, ${m[4]})` : `rgb(${out.join(", ")})`;
 }
+
+/** Relative luminance (0 = black, 1 = white) of an rgb()/rgba() colour; null otherwise. */
+export function luminance(css: string): number | null {
+	const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(css.trim());
+	if (!m) return null;
+	const [r, g, b] = [m[1], m[2], m[3]].map((v) => {
+		const c = Number(v) / 255;
+		return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+	});
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}

@@ -10,13 +10,14 @@
  * Works on desktop and mobile; only the optional copy to an external folder needs fs.
  */
 
-import { App, Component, MarkdownRenderer, TFile, getFrontMatterInfo, loadMathJax, normalizePath } from "obsidian";
+import { App, Component, MarkdownRenderer, TFile, getFrontMatterInfo, loadMathJax, normalizePath, requestUrl } from "obsidian";
 import { BooxSyncSettings } from "../settings";
 import { ensureFolder } from "../importer/import";
 import { sanitizeFileName } from "../importer/render-note";
-import { currentLanguage } from "../i18n";
+import { currentLanguage, t } from "../i18n";
 import { EpubChapter, EpubResource, EpubTocEntry, buildEpub, stableUuid } from "./epub-package";
-import { invertLightness } from "./color";
+import { invertLightness, luminance } from "./color";
+import { lightVariant } from "./remote";
 
 export interface EpubExportResult {
 	vaultPath: string;
@@ -28,6 +29,11 @@ export interface EpubExportResult {
 
 /** Longest image edge in the book. Boox panels top out around 1872 px; more only bloats the file. */
 const MAX_IMAGE_EDGE = 1600;
+
+const MIME_EXTENSIONS: Record<string, string> = {
+	"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/svg+xml": "svg",
+	"image/webp": "webp", "image/avif": "avif", "image/bmp": "bmp",
+};
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "bmp"]);
 
@@ -177,13 +183,53 @@ async function prepareImage(
 	return { data, mediaType: type, ext: isPng ? "png" : "jpg" };
 }
 
+interface Fetched {
+	bytes: Uint8Array;
+	/** MIME type without parameters, lower case. */
+	type: string;
+}
+
+async function fetchLocal(url: string): Promise<Fetched> {
+	const blob = await (await fetch(url)).blob();
+	return { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type.split(";")[0].toLowerCase() };
+}
+
+const REMOTE_TIMEOUT_MS = 15000;
+
+async function fetchRemote(url: string): Promise<Fetched | null> {
+	const controller = new AbortController();
+	const timer = window.setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
+	try {
+		const res = await fetch(url, { cache: "force-cache", signal: controller.signal });
+		if (res.ok) {
+			const blob = await res.blob();
+			return { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type.split(";")[0].toLowerCase() };
+		}
+	} catch {
+		/* CORS or network — retry through Obsidian, which is not bound by CORS */
+	} finally {
+		window.clearTimeout(timer);
+	}
+	const res = await Promise.race([
+		requestUrl({ url, throw: false }),
+		new Promise<null>((resolve) => window.setTimeout(() => resolve(null), REMOTE_TIMEOUT_MS)),
+	]);
+	if (!res || res.status >= 400) return null;
+	const type = (res.headers["content-type"] ?? res.headers["Content-Type"] ?? "").split(";")[0].trim().toLowerCase();
+	return { bytes: new Uint8Array(res.arrayBuffer), type };
+}
+
 class ImageCollector {
 	readonly resources: EpubResource[] = [];
 	skipped = 0;
 	private readonly byPath = new Map<string, string | null>();
 	private resourceIndex: Map<string, TFile> | null = null;
 
-	constructor(private readonly app: App, private readonly sourcePath: string) {}
+	constructor(
+		private readonly app: App,
+		private readonly sourcePath: string,
+		private readonly includeRemote: boolean
+	) {}
 
 	resolveLink(linktext: string): TFile | null {
 		const path = linktext.split("|")[0].split("#")[0].trim();
@@ -204,6 +250,32 @@ class ImageCollector {
 			}
 		}
 		return this.resourceIndex.get(src.split("?")[0]) ?? null;
+	}
+
+	/**
+	 * Copy a picture given by URL into the book: data:/blob: URLs a plugin generated in
+	 * memory, and — when the setting allows — http(s) images the note shows, such as a
+	 * PlantUML diagram from its server. The render already loaded those, so the first
+	 * attempt asks the browser cache; requestUrl covers hosts without CORS.
+	 */
+	async addUrl(url: string): Promise<string | null> {
+		const remote = /^https?:/i.test(url);
+		if (remote && !this.includeRemote) return null;
+		if (this.byPath.has(url)) return this.byPath.get(url) ?? null;
+		let href: string | null = null;
+		try {
+			const fetched = remote ? await fetchRemote(lightVariant(url)) : await fetchLocal(url);
+			const ext = fetched ? (MIME_EXTENSIONS[fetched.type] ?? (remote ? "bin" : "")) : "";
+			const prepared = fetched && ext ? await prepareImage(fetched.bytes, ext) : null;
+			if (prepared) {
+				href = `images/img-${this.resources.length + 1}.${prepared.ext}`;
+				this.resources.push({ href, mediaType: prepared.mediaType, data: prepared.data });
+			}
+		} catch (e) {
+			console.error(`Booxidian: could not fetch picture ${remote ? url : "(in memory)"}`, e);
+		}
+		this.byPath.set(url, href);
+		return href;
 	}
 
 	/** Copy a vault image into the book once; returns its href or null if unusable. */
@@ -257,6 +329,14 @@ async function replaceEmbeds(root: HTMLElement, images: ImageCollector): Promise
 			continue;
 		}
 
+		// Plugins (Excalidraw and others) render their own files as a picture inside
+		// the embed; the file itself is no image, but the picture is what to keep.
+		const graphic = embed.querySelector("svg:not(.svg-icon), img");
+		if (graphic && !embed.querySelector(".markdown-embed-content")) {
+			embed.replaceWith(graphic);
+			continue;
+		}
+
 		const content = embed.querySelector(".markdown-embed-content");
 		if (content) {
 			// A note embed on its own line sits in a <p>; its headings and paragraphs
@@ -274,17 +354,46 @@ async function replaceEmbeds(root: HTMLElement, images: ImageCollector): Promise
 	for (const img of Array.from(root.querySelectorAll("img"))) {
 		const src = img.getAttribute("src") ?? "";
 		if (src.startsWith("images/")) continue;
-		const file = /^https?:/i.test(src) ? null : images.resolveResourceUrl(src);
-		const href = file ? await images.add(file) : null;
+		let href: string | null = null;
+		let file: TFile | null = null;
+		if (/^(data|blob|https?):/i.test(src)) {
+			// In-memory pictures (Excalidraw as PNG) and web images (PlantUML server).
+			href = await images.addUrl(src);
+		} else {
+			file = images.resolveResourceUrl(src);
+			href = file ? await images.add(file) : null;
+		}
 		if (href) {
 			img.setAttribute("src", href);
 			if (!img.getAttribute("alt")) img.setAttribute("alt", file?.basename ?? "");
 		} else {
-			// Remote images: a Boox is usually offline while reading, and ePub forbids
-			// remote images anyway.
-			if (!file) images.skipped++;
-			img.replaceWith(placeholder(img.ownerDocument, img.getAttribute("alt") || src.split("/").pop() || "image"));
+			// Not copied (remote images switched off, unreachable or unsupported): ePub
+			// forbids remote images, and the Boox is usually offline while reading.
+			images.skipped++;
+			img.replaceWith(placeholder(img.ownerDocument, imageLabel(img, src)));
 		}
+	}
+}
+
+const DIAGRAM_NAMES: Record<string, string> = {
+	plantuml: "PlantUML", mermaid: "Mermaid", graphviz: "Graphviz", dot: "Graphviz",
+	tikz: "TikZ", d2: "D2", kroki: "Kroki",
+};
+
+/**
+ * Placeholder text for a picture that could not come along. Never the URL's last
+ * segment: for a diagram server (PlantUML) that is a page-long encoded string.
+ */
+function imageLabel(img: Element, src: string): string {
+	const alt = img.getAttribute("alt")?.trim();
+	if (alt) return alt;
+	const block = img.closest('[class*="block-language-"]');
+	const lang = block && /block-language-(\S+)/.exec(block.className)?.[1];
+	if (lang) return t("epub.diagram", { lang: DIAGRAM_NAMES[lang] ?? lang.charAt(0).toUpperCase() + lang.slice(1) });
+	try {
+		return t("epub.remoteImage", { host: new URL(src).hostname });
+	} catch {
+		return t("epub.image");
 	}
 }
 
@@ -398,13 +507,23 @@ const SVG_DEFAULTS: Record<string, string> = {
 function inlineSvgStyles(root: HTMLElement): void {
 	const view = root.ownerDocument.defaultView;
 	if (!view) return;
-	const dark = root.ownerDocument.body.classList.contains("theme-dark");
+	const appIsDark = root.ownerDocument.body.classList.contains("theme-dark");
 	for (const svg of Array.from(root.querySelectorAll("svg"))) {
-		if (svg.parentElement?.closest("svg")) continue;
+		if (svg.parentElement?.closest("svg") || svg.classList.contains("svg-icon")) continue;
 		const nodes = [svg, ...Array.from(svg.querySelectorAll("*"))];
-		for (const el of nodes) {
-			if (!SVG_SHAPES.has(el.localName) || el.closest("foreignObject")) continue;
-			const cs = view.getComputedStyle(el);
+		const shapes = nodes.filter((el) => SVG_SHAPES.has(el.localName) && !el.closest("foreignObject"));
+		const computed = shapes.map((el) => view.getComputedStyle(el));
+		// Dark-palette test per diagram, not per app theme: a theme-coloured diagram
+		// (Mermaid) follows the app, a drawing with its own colours (Excalidraw) may not.
+		// Light text means dark boxes behind it — mirror it for paper-white e-ink.
+		const textLum = shapes
+			.map((el, i) => (el.localName === "text" || el.localName === "tspan" ? luminance(computed[i].fill) : null))
+			.filter((l): l is number => l !== null);
+		const dark = textLum.length
+			? textLum.reduce((a, b) => a + b, 0) / textLum.length > 0.6
+			: appIsDark;
+		shapes.forEach((el, i) => {
+			const cs = computed[i];
 			const isText = el.localName === "text" || el.localName === "tspan";
 			for (const prop of isText ? [...SVG_PAINT, ...SVG_TEXT] : SVG_PAINT) {
 				let value = cs.getPropertyValue(prop).trim();
@@ -413,18 +532,18 @@ function inlineSvgStyles(root: HTMLElement): void {
 				else if (value) el.removeAttribute(prop);
 			}
 			if (isText) el.setAttribute("font-family", "sans-serif");
-		}
+		});
 		for (const el of nodes) {
 			for (const attr of Array.from(el.attributes)) {
 				const n = attr.name;
 				// var() survives on groups whose shapes now carry the resolved value.
 				const hook = n === "style" || n === "class" || n === "role" || n.startsWith("data-") || n.startsWith("aria-");
-				if (hook || attr.value.includes("var(")) {
-					el.removeAttribute(n);
-				}
+				if (hook || attr.value.includes("var(")) el.removeAttribute(n);
 			}
 		}
-		svg.querySelectorAll("style").forEach((s) => s.remove());
+		// <style> carries theme classes and embedded web fonts (Excalidraw's hand-drawn
+		// font as a data URL) — the baked attributes and sans-serif replace both.
+		svg.querySelectorAll("style, metadata").forEach((s) => s.remove());
 	}
 }
 
@@ -609,7 +728,7 @@ export async function exportNoteToEpub(
 	const stage = activeDocument.body.createDiv({ cls: "booxidian-epub-stage" });
 	const component = new Component();
 	component.load();
-	const images = new ImageCollector(app, file.path);
+	const images = new ImageCollector(app, file.path, settings.epubIncludeRemoteImages);
 	const keep = new WeakSet<Element>();
 	let chapters: ChapterNodes[];
 	try {

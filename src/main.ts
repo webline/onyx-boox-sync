@@ -445,6 +445,8 @@ class BooxSyncSettingTab extends PluginSettingTab {
 				control: { type: "text", key: "epubExportFolder", placeholder: "Boox/ePub" } },
 			{ name: t("set.epubExternal.name"), desc: t("set.epubExternal.desc"), visible: desktop,
 				control: { type: "text", key: "epubExternalFolder", placeholder: "/Users/you/Sync/Boox/Books" } },
+			{ name: t("set.epubRemote.name"), desc: t("set.epubRemote.desc"),
+				control: { type: "toggle", key: "epubIncludeRemoteImages" } },
 
 			{ name: t("set.reset.name"), desc: t("set.reset.desc", { count: s.processedHashes.length }),
 				render: (setting) => this.renderReset(setting) },

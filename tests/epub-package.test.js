@@ -129,3 +129,20 @@ test("invertLightness mirrors lightness and keeps hue", async () => {
 	assert.ok(b > r && b > g && r > 100, `got ${r},${g},${b}`);
 	assert.strictEqual(invertLightness("none"), "none");
 });
+
+test("luminance tells light ink from dark", async () => {
+	const { luminance } = await bundleFromSource(`export { luminance } from "./src/export/color";`, "lum-");
+	assert.strictEqual(luminance("rgb(0, 0, 0)"), 0);
+	assert.strictEqual(luminance("rgb(255, 255, 255)"), 1);
+	assert.ok(luminance("rgb(218, 218, 218)") > 0.6, "dark-mode text counts as light");
+	assert.ok(luminance("rgb(30, 30, 30)") < 0.1);
+	assert.strictEqual(luminance("none"), null);
+});
+
+test("lightVariant asks PlantUML for the light SVG and leaves other URLs alone", async () => {
+	const { lightVariant } = await bundleFromSource(`export { lightVariant } from "./src/export/remote";`, "remote-");
+	assert.strictEqual(lightVariant("https://www.plantuml.com/plantuml/dpng/ABC"), "https://www.plantuml.com/plantuml/svg/ABC");
+	assert.strictEqual(lightVariant("https://www.plantuml.com/plantuml/png/ABC"), "https://www.plantuml.com/plantuml/svg/ABC");
+	assert.strictEqual(lightVariant("https://www.plantuml.com/plantuml/dsvg/ABC"), "https://www.plantuml.com/plantuml/svg/ABC");
+	assert.strictEqual(lightVariant("https://example.com/dpng/x.png"), "https://example.com/dpng/x.png");
+});

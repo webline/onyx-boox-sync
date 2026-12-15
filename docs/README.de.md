@@ -99,12 +99,12 @@ Neu in 1.4.0, und zwar in die andere Richtung: **jede Notiz als ePub exportieren
 
 - **Kein Pandoc, nichts zu installieren.** Obsidian selbst rendert die Notiz, daher sehen Wikilinks, eingebettete Notizen, Callouts, Fußnoten, Tabellen, Aufgabenlisten und Diagramme so aus wie in der Leseansicht.
 - **Für E-Ink gemacht.** Das ePub schreibt dem Reader weder Schrift noch Ränder noch Zeilenabstand vor, so bleiben die Einstellungen von NeoReader maßgeblich. Jede Überschrift erster Ebene (`#`) beginnt ein neues Kapitel auf einer neuen Seite, das Inhaltsverzeichnis entsteht aus den Überschriften 1-3. Code bricht um, statt über den Rand zu laufen.
-- **Bilder wandern mit ins Buch**, verkleinert auf höchstens 1600 px. Bilder aus dem Netz werden zu einem kurzen Platzhalter `[Alt-Text]`, weil das Gerät beim Lesen meist offline ist.
+- **Bilder wandern mit ins Buch**, verkleinert auf höchstens 1600 px, damit alles auch offline lesbar ist. Das gilt auch für Zeichnungen, die ein Plugin rendert (eingebettete **Excalidraw**-Zeichnungen kommen als Vektorgrafik mit), und für Bilder, die die Notiz aus dem Netz lädt, etwa **PlantUML**-Diagramme vom Server - in der hellen Variante, auch wenn du aus dem Dark Mode exportierst. Bilder aus dem Netz lassen sich abschalten; dann erscheint ein kurzer Platzhalter `[PlantUML-Diagramm]` / `[Bild von Host]`.
 - **Formeln** werden zu MathML und bleiben echter, markierbarer Text. **Diagramme** bleiben Vektorgrafiken mit fest eingetragenen Farben; ein Diagramm, das im Dark Mode exportiert wird, wird hell, damit keine blasse Schrift auf dunklen Kästen herauskommt.
 - **Links auf andere Notizen** werden zu normalem Text, weil sie auf dem Gerät ins Leere führen würden. Links auf eine Überschrift derselben Notiz funktionieren weiter.
 - **Titel, Autor und Sprache** kommen aus dem Frontmatter (`title`, `author` / `authors`, `lang`), sonst aus Dateiname und Plugin-Sprache.
 
-ePubs landen im Vault unter **`Boox/ePub`** (einstellbar). Ein erneuter Export ersetzt das ePub der Notiz, statt eine Kopie anzulegen. Auf dem Desktop kann Booxidian jedes ePub zusätzlich **in einen Ordner außerhalb des Vaults kopieren** - etwa den Syncthing-Ordner, der auf dem Boox ankommt - dann ist es ohne weiteren Schritt auf dem Gerät. Ausgegeben wird ePub 3 mit einem ePub-2-Inhaltsverzeichnis für ältere Firmware; [EPUBCheck](https://github.com/w3c/epubcheck) meldet keine Fehler und keine Warnungen. Wie alles in Booxidian läuft der Export lokal und stellt keine Netzwerkanfragen.
+ePubs landen im Vault unter **`Boox/ePub`** (einstellbar). Ein erneuter Export ersetzt das ePub der Notiz, statt eine Kopie anzulegen. Auf dem Desktop kann Booxidian jedes ePub zusätzlich **in einen Ordner außerhalb des Vaults kopieren** - etwa den Syncthing-Ordner, der auf dem Boox ankommt - dann ist es ohne weiteren Schritt auf dem Gerät. Ausgegeben wird ePub 3 mit einem ePub-2-Inhaltsverzeichnis für ältere Firmware; [EPUBCheck](https://github.com/w3c/epubcheck) meldet keine Fehler und keine Warnungen. Der Export läuft lokal; Netzwerkverkehr entsteht nur, wenn eine Notiz Bilder aus dem Netz zeigt (siehe [Datenschutz & Netzwerk](#datenschutz--netzwerk)).
 
 
 ## Handschrift → Text (optional, opt-in)
@@ -158,9 +158,11 @@ _Abwägung: Apple Vision ist schnell, kostenlos und privat und exzellent bei sau
 
 ## Datenschutz & Netzwerk
 
-**Von Haus aus stellt Booxidian keine einzige Netzwerkanfrage.** Ordner überwachen, Exporte parsen, Notizen schreiben und ePubs exportieren passiert alles lokal auf deiner Maschine - nichts wird hochgeladen, das Plugin funkt nirgends nach Hause. Kein Telemetrie, keine Analytics, keine Absturzberichte.
+**Booxidian lädt nichts hoch und funkt nirgends nach Hause.** Ordner überwachen, Exporte parsen, Notizen schreiben und ePubs exportieren passiert alles lokal auf deiner Maschine. Keine Telemetrie, keine Analytics, keine Absturzberichte.
 
-Das **Einzige**, was deine Maschine je verlässt, ist die optionale Handschrift-Transkription, und auch nur, wenn du sie aktivierst (standardmäßig aus) und einen **Cloud**-Anbieter wählst. Jede Anfrage sendet ein gerendertes PNG der Seite, die von dir gewählte Modell-ID und deinen eigenen API-Key (als Authorization-Header) - sonst nichts. Bei einer Notizbuchseite zeigt das Bild nur deine Handschrift; bei einem **annotierten Dokument oder Formular zeigt es auch die gedruckte Seite**, weil sich die Handschrift darauf bezieht - denk daran, bevor du vertrauliche Dokumente an einen Cloud-Anbieter schickst, oder nimm eine lokale Engine. Es wird eine Anfrage pro transkribierter Seite gestellt; ein untätiges Plugin sendet nichts.
+Der ePub-Export stellt nur dann eine Anfrage, wenn die Notiz selbst ein Bild aus dem Netz zeigt (ein PlantUML-Diagramm, das der Server zeichnet, ein verlinktes Bild): Er lädt dieses Bild ins Buch, von derselben Adresse, die Obsidian beim Anzeigen der Notiz ohnehin abruft. Bei PlantUML steckt in dieser Adresse der Quelltext des Diagramms - genau wie beim Rendern durch das PlantUML-Plugin. Wer den Export komplett offline halten will, schaltet **Bilder aus dem Netz übernehmen** in den Einstellungen aus.
+
+Darüber hinaus ist das **Einzige**, was deine Maschine je verlässt, die optionale Handschrift-Transkription, und auch nur, wenn du sie aktivierst (standardmäßig aus) und einen **Cloud**-Anbieter wählst. Jede Anfrage sendet ein gerendertes PNG der Seite, die von dir gewählte Modell-ID und deinen eigenen API-Key (als Authorization-Header) - sonst nichts. Bei einer Notizbuchseite zeigt das Bild nur deine Handschrift; bei einem **annotierten Dokument oder Formular zeigt es auch die gedruckte Seite**, weil sich die Handschrift darauf bezieht - denk daran, bevor du vertrauliche Dokumente an einen Cloud-Anbieter schickst, oder nimm eine lokale Engine. Es wird eine Anfrage pro transkribierter Seite gestellt; ein untätiges Plugin sendet nichts.
 
 | Anbieter | Wohin das Bild geht | Gesendete Daten |
 | --- | --- | --- |
@@ -169,10 +171,10 @@ Das **Einzige**, was deine Maschine je verlässt, ist die optionale Handschrift-
 | **Claude** | `https://api.anthropic.com/v1/messages` | Seitenbild + Modell-ID + dein Anthropic-Key |
 | **OpenAI** | `https://api.openai.com/v1` (oder dein Azure-/Proxy-Override) | Seitenbild + Modell-ID + dein OpenAI-Key |
 
-Deine API-Keys liegen in den plugin-eigenen Einstellungen (`data.json` in deinem Vault) und werden nur an den von dir konfigurierten Anbieter gesendet. **Das Plugin liefert keinen eigenen Key mit.** Wenn du die Transkription nie aktivierst oder Apple Vision bzw. einen lokalen Server nutzt, verlassen keine Daten deine Maschine.
+Deine API-Keys liegen in den plugin-eigenen Einstellungen (`data.json` in deinem Vault) und werden nur an den von dir konfigurierten Anbieter gesendet. **Das Plugin liefert keinen eigenen Key mit.** Wenn du die Transkription nie aktivierst oder Apple Vision bzw. einen lokalen Server nutzt, verlassen keine Daten deine Maschine - abgesehen von den Bildern aus dem Netz, die eine exportierte Notiz zeigt (siehe oben).
 
 > [!NOTE]
-> Ein statischer Scan des Bundles zählt ~12 potenzielle Netzwerk-Aufrufstellen - das sind die Request-Pfade der obigen Cloud-Anbieter (Anthropic und OpenAI-kompatibel), keine Aufrufe, die von selbst feuern. Sie werden nur ausgeführt, wenn du eine Seite aktiv mit einer Cloud-Engine transkribierst.
+> Ein statischer Scan des Bundles zählt ~12 potenzielle Netzwerk-Aufrufstellen - das sind die Request-Pfade der obigen Cloud-Anbieter (Anthropic und OpenAI-kompatibel) und der Bild-Download des ePub-Exports, keine Aufrufe, die von selbst feuern. Sie werden nur ausgeführt, wenn du eine Seite aktiv mit einer Cloud-Engine transkribierst oder eine Notiz mit Bildern aus dem Netz exportierst.
 
 
 ## Das Exportformat

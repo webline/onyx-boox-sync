@@ -24,9 +24,12 @@ const EN = {
 	"cmd.exportEpub": "Export active note as ePub",
 	"menu.exportEpub": "Export as ePub (Booxidian)",
 	"notice.epubExporting": "Booxidian: building ePub for {name}…",
+	"epub.diagram": "{lang} diagram",
+	"epub.remoteImage": "image from {host}",
+	"epub.image": "image",
 	"notice.epubDone": "Booxidian: ePub saved to {path}.",
 	"notice.epubDoneExternal": "Booxidian: ePub saved to {path} and copied to {external}.",
-	"notice.epubSkippedImages": "Booxidian: {count} image(s) could not be included (remote or unsupported).",
+	"notice.epubSkippedImages": "Booxidian: {count} image(s) could not be included (unreachable or unsupported).",
 	"notice.epubFailed": "Booxidian: ePub export failed ({error}).",
 	"notice.epubExternalFailed": "Booxidian: ePub saved in the vault, but the copy to the external folder failed ({error}).",
 
@@ -159,6 +162,9 @@ const EN = {
 	"set.epubExternal.name": "Also copy ePubs to",
 	"set.epubExternal.desc":
 		"Optional absolute folder outside the vault, e.g. a Syncthing or cloud folder that reaches your Boox. Leave empty to keep ePubs in the vault only.",
+	"set.epubRemote.name": "Include web images",
+	"set.epubRemote.desc":
+		"Copy images the note loads from the web (e.g. PlantUML diagrams from their server) into the ePub, so they are readable offline. Off: they appear as a short placeholder.",
 	"set.reset.name": "Reset import history",
 	"set.reset.desc": "Forget which files were imported ({count} tracked). Re-scanning will re-import them.",
 	"set.reset.button": "Reset",
@@ -178,9 +184,12 @@ const DE: Record<Key, string> = {
 	"cmd.exportEpub": "Aktive Notiz als ePub exportieren",
 	"menu.exportEpub": "Als ePub exportieren (Booxidian)",
 	"notice.epubExporting": "Booxidian: erstelle ePub für {name} …",
+	"epub.diagram": "{lang}-Diagramm",
+	"epub.remoteImage": "Bild von {host}",
+	"epub.image": "Bild",
 	"notice.epubDone": "Booxidian: ePub gespeichert unter {path}.",
 	"notice.epubDoneExternal": "Booxidian: ePub gespeichert unter {path} und nach {external} kopiert.",
-	"notice.epubSkippedImages": "Booxidian: {count} Bild(er) konnten nicht übernommen werden (extern oder nicht unterstützt).",
+	"notice.epubSkippedImages": "Booxidian: {count} Bild(er) konnten nicht übernommen werden (nicht erreichbar oder nicht unterstützt).",
 	"notice.epubFailed": "Booxidian: ePub-Export fehlgeschlagen ({error}).",
 	"notice.epubExternalFailed": "Booxidian: ePub im Vault gespeichert, aber die Kopie in den externen Ordner ist fehlgeschlagen ({error}).",
 
@@ -311,6 +320,9 @@ const DE: Record<Key, string> = {
 	"set.epubExternal.name": "ePubs zusätzlich kopieren nach",
 	"set.epubExternal.desc":
 		"Optionaler absoluter Ordner außerhalb des Vaults, z. B. ein Syncthing- oder Cloud-Ordner, der auf dem Boox ankommt. Leer lassen, um ePubs nur im Vault abzulegen.",
+	"set.epubRemote.name": "Bilder aus dem Netz übernehmen",
+	"set.epubRemote.desc":
+		"Bilder, die die Notiz aus dem Netz lädt (z. B. PlantUML-Diagramme vom Server), ins ePub kopieren, damit sie offline lesbar sind. Aus: Sie erscheinen als kurzer Platzhalter.",
 	"set.reset.name": "Import-Historie zurücksetzen",
 	"set.reset.desc": "Vergessen, welche Dateien importiert wurden ({count} erfasst). Erneutes Scannen importiert sie wieder.",
 	"set.reset.button": "Zurücksetzen",

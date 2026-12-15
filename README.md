@@ -105,12 +105,12 @@ New in 1.4.0, and the other way round: **export any note as an ePub** and read i
 
 - **No Pandoc, nothing to install.** The note is rendered by Obsidian itself, so wikilinks, embedded notes, callouts, footnotes, tables, task lists and diagrams come out the way they look in reading view.
 - **Made for e-ink.** No fonts, margins or line spacing are forced on the reader, so NeoReader's own settings stay in charge. Every top-level heading (`#`) starts a new chapter on a fresh page, and the table of contents is built from headings 1-3. Code wraps instead of running off the page.
-- **Images travel with the book**, scaled to at most 1600 px. Remote images become a short `[alt text]` placeholder, because the device is usually offline while you read.
+- **Images travel with the book**, scaled to at most 1600 px, so everything is readable offline. That includes drawings a plugin renders (**Excalidraw** embeds come along as vector graphics) and images the note loads from the web, such as **PlantUML** diagrams from their server - fetched in their light variant, even when you export from dark mode. You can switch web images off; they then become a short `[PlantUML diagram]` / `[image from host]` placeholder.
 - **Formulas** become MathML, so they stay real, selectable text. **Diagrams** are kept as vector graphics with their colours fixed in place; a diagram exported from dark mode is turned light, so it does not end up as pale ink on dark boxes.
 - **Links to other notes** become plain text, since they would lead nowhere on the device. Links to a heading in the same note still work.
 - **Title, author and language** come from the frontmatter (`title`, `author` / `authors`, `lang`), otherwise from the file name and the plugin language.
 
-ePubs are written to **`Boox/ePub`** in your vault (configurable). Exporting a note again replaces its ePub instead of adding a copy. On desktop you can also have every ePub **copied to a folder outside the vault** - for example the Syncthing folder that reaches your Boox - so it arrives on the device without another step. The output is ePub 3 with an ePub 2 table of contents for older firmware, and passes [EPUBCheck](https://github.com/w3c/epubcheck) without errors or warnings. Like everything else in Booxidian, the export runs locally and makes no network requests.
+ePubs are written to **`Boox/ePub`** in your vault (configurable). Exporting a note again replaces its ePub instead of adding a copy. On desktop you can also have every ePub **copied to a folder outside the vault** - for example the Syncthing folder that reaches your Boox - so it arrives on the device without another step. The output is ePub 3 with an ePub 2 table of contents for older firmware, and passes [EPUBCheck](https://github.com/w3c/epubcheck) without errors or warnings. The export runs locally; the only network traffic is fetching the web images a note shows (see [Privacy & network](#privacy--network)).
 
 
 ## Handwriting → text (optional, opt-in)
@@ -164,9 +164,11 @@ _Trade-off: Apple Vision is fast, free and private, and excellent for clean hand
 
 ## Privacy & network
 
-**Out of the box, Booxidian makes zero network requests.** Watching folders, parsing exports, writing notes and exporting ePubs all happen locally on your machine - nothing is uploaded, and the plugin phones no home. There is no telemetry, no analytics, and no crash reporting.
+**Booxidian uploads nothing and phones no home.** Watching folders, parsing exports, writing notes and exporting ePubs all happen locally on your machine. There is no telemetry, no analytics, and no crash reporting.
 
-The **only** thing that ever leaves your machine is optional handwriting transcription, and only when you enable it (off by default) and pick a **cloud** provider. Each request sends one rendered PNG image of the page, the model id you chose, and your own API key (as the authorization header) - nothing else. For a notebook page the image shows only your handwriting; for an **annotated document or form it shows the printed page as well**, because that is what the handwriting refers to - keep this in mind before sending confidential documents to a cloud provider, or use a local engine. One request is made per transcribed page; an idle plugin sends nothing.
+The ePub export makes a request only when the note itself shows an image from the web (a PlantUML diagram rendered by its server, a linked picture): it downloads that image into the book, from the same address Obsidian already loads it from when you view the note. For PlantUML that address encodes the diagram's source - exactly as when the PlantUML plugin renders it. Turn off **Include web images** in the settings to keep the export fully offline.
+
+Beyond that, the **only** thing that ever leaves your machine is optional handwriting transcription, and only when you enable it (off by default) and pick a **cloud** provider. Each request sends one rendered PNG image of the page, the model id you chose, and your own API key (as the authorization header) - nothing else. For a notebook page the image shows only your handwriting; for an **annotated document or form it shows the printed page as well**, because that is what the handwriting refers to - keep this in mind before sending confidential documents to a cloud provider, or use a local engine. One request is made per transcribed page; an idle plugin sends nothing.
 
 | Provider | Where the image goes | Data sent |
 | --- | --- | --- |
@@ -175,10 +177,10 @@ The **only** thing that ever leaves your machine is optional handwriting transcr
 | **Claude** | `https://api.anthropic.com/v1/messages` | Page image + model id + your Anthropic key |
 | **OpenAI** | `https://api.openai.com/v1` (or your Azure / proxy override) | Page image + model id + your OpenAI key |
 
-Your API keys are stored in the plugin's own settings (`data.json` in your vault) and are sent only to the provider you configured. **The plugin never ships a key of its own.** If you never enable transcription, or you use Apple Vision or a local server, no data ever leaves your machine.
+Your API keys are stored in the plugin's own settings (`data.json` in your vault) and are sent only to the provider you configured. **The plugin never ships a key of its own.** If you never enable transcription, or you use Apple Vision or a local server, no data ever leaves your machine - apart from the web images an exported note shows, as described above.
 
 > [!NOTE]
-> A static scan of the bundle counts ~12 potential network call sites - these are the request paths for the cloud providers above (Anthropic and OpenAI-compatible), not calls that fire on their own. They only execute when you actively transcribe a page with a cloud engine.
+> A static scan of the bundle counts ~12 potential network call sites - these are the request paths for the cloud providers above (Anthropic and OpenAI-compatible) and the web-image download of the ePub export, not calls that fire on their own. They only execute when you actively transcribe a page with a cloud engine, or export a note that shows web images.
 
 
 ## The export format

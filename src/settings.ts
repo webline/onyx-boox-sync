@@ -116,6 +116,11 @@ export interface BooxSyncSettings {
 	 * the device) that receives a copy of every exported ePub. Desktop only.
 	 */
 	epubExternalFolder: string;
+	/**
+	 * Copy web images the note shows (a PlantUML diagram from its server, linked
+	 * pictures) into the ePub. Rendering the note loads them anyway; this keeps them.
+	 */
+	epubIncludeRemoteImages: boolean;
 }
 
 export const DEFAULT_SETTINGS: BooxSyncSettings = {
@@ -158,6 +163,7 @@ export const DEFAULT_SETTINGS: BooxSyncSettings = {
 	localSuppressThinking: true,
 	epubExportFolder: "Boox/ePub",
 	epubExternalFolder: "",
+	epubIncludeRemoteImages: true,
 };
 
 /** The configured external watch folders (one per line, blanks ignored). */
