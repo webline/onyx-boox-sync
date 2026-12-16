@@ -167,7 +167,7 @@ interface RetxJob {
  * null (notepads keep no PDF; the user may also have moved or deleted it).
  */
 async function linkedPdf(app: App, file: TFile): Promise<Uint8Array | null> {
-	const fm = app.metadataCache.getFileCache(file)?.frontmatter as Record<string, unknown> | undefined;
+	const fm = app.metadataCache.getFileCache(file)?.frontmatter;
 	const raw = typeof fm?.pdf === "string" ? fm.pdf : "";
 	const link = raw.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim();
 	if (!link) return null;

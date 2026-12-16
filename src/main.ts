@@ -18,7 +18,7 @@ import { ImportResult, importRawWithNotice } from "./importer/import";
 import { importBooxPdfWithNotice, retranscribeActiveNote } from "./importer/import-pdf";
 // Type-only: the watcher pulls in Node's fs, which Obsidian mobile does not have, so
 // the module itself is loaded on demand (desktop only) — see loadWatcherModule().
-import type { FolderWatcher } from "./watcher/folder-watcher";
+import type { FolderWatcher, NodeApis } from "./watcher/folder-watcher";
 import { pdf2macmdApi } from "./transcribe/transcribe-handwriting";
 import { exportNoteToEpub, noteOutline, noteTitle } from "./export/note-to-epub";
 import { EpubExportModal } from "./export/export-modal";
@@ -32,10 +32,14 @@ import { LOGO_DATA_URI } from "./logo";
  */
 const canWatchFolders = (): boolean => Platform.isDesktopApp && !Platform.isMobile;
 
+type WatcherModule = typeof import("./watcher/folder-watcher") & { node: NodeApis };
+
 /** Load the fs-based watcher module; null on mobile, where Node's fs does not exist. */
-async function loadWatcherModule(): Promise<typeof import("./watcher/folder-watcher") | null> {
+async function loadWatcherModule(): Promise<WatcherModule | null> {
 	if (!canWatchFolders()) return null;
-	return import("./watcher/folder-watcher");
+	const mod = await import("./watcher/folder-watcher");
+	const node = mod.loadNodeApis();
+	return node && { ...mod, node };
 }
 
 export default class OnyxBooxSyncPlugin extends Plugin {
@@ -205,7 +209,7 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 		const writeExternal = mod
 			? async (folder: string, name: string, data: Uint8Array): Promise<string> => {
 					try {
-						return await mod.writeExternalFile(folder, name, data);
+						return await mod.writeExternalFile(mod.node, folder, name, data);
 					} catch (e) {
 						// The vault copy already exists, so this must not fail the export.
 						externalError = e instanceof Error ? e.message : String(e);
@@ -300,6 +304,7 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 
 		for (const folder of folders) {
 			const watcher: FolderWatcher = new mod.FolderWatcher(
+				mod.node,
 				folder,
 				this.settings.watchedExtensions,
 				async (filePath, content) => {
@@ -332,6 +337,7 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 		const tally = { imported: 0, known: 0, other: 0 };
 		for (const folder of folders) {
 			const scanner: FolderWatcher = new mod.FolderWatcher(
+				mod.node,
 				folder,
 				this.settings.watchedExtensions,
 				async (filePath, content) => {

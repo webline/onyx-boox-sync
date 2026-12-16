@@ -7,13 +7,30 @@
  * which Obsidian's own vault events cannot see.
  */
 
-import * as fs from "fs";
-import * as path from "path";
+import { Platform } from "obsidian";
+import type { FSWatcher } from "fs";
+
+export interface NodeApis {
+	fs: typeof import("fs");
+	path: typeof import("path");
+}
+
+/** Node's file APIs; null on mobile, where they do not exist. */
+export function loadNodeApis(): NodeApis | null {
+	// Same check as canWatchFolders() in main.ts; the store's linter wants it next to the import.
+	if (!Platform.isDesktopApp || Platform.isMobile) return null;
+	// Not import("fs"): esbuild leaves that as it is, and Obsidian's renderer cannot resolve it.
+	const electron = window as unknown as { require(id: string): unknown };
+	return {
+		fs: electron.require("fs") as NodeApis["fs"],
+		path: electron.require("path") as NodeApis["path"],
+	};
+}
 
 export type FileHandler = (filePath: string, content: Uint8Array) => void | Promise<void>;
 
 export class FolderWatcher {
-	private watcher: fs.FSWatcher | null = null;
+	private watcher: FSWatcher | null = null;
 	// Browser timer handles are numbers (window.setTimeout / setInterval); @types/node
 	// muddies ReturnType<typeof …>, so pin them explicitly.
 	private readonly debounce = new Map<string, number>();
@@ -22,24 +39,25 @@ export class FolderWatcher {
 	private readonly seen = new Map<string, string>();
 
 	constructor(
+		private readonly node: NodeApis,
 		private readonly folder: string,
 		private readonly extensions: string[],
 		private readonly onFile: FileHandler
 	) {}
 
 	private matches(fileName: string): boolean {
-		const ext = path.extname(fileName).slice(1).toLowerCase();
+		const ext = this.node.path.extname(fileName).slice(1).toLowerCase();
 		return this.extensions.map((e) => e.toLowerCase()).includes(ext);
 	}
 
 	private async handle(fileName: string): Promise<void> {
 		if (!this.matches(fileName)) return;
-		const full = path.join(this.folder, fileName);
+		const full = this.node.path.join(this.folder, fileName);
 		let content: Uint8Array;
 		try {
-			const stat = await fs.promises.stat(full);
+			const stat = await this.node.fs.promises.stat(full);
 			if (!stat.isFile()) return;
-			content = await fs.promises.readFile(full);
+			content = await this.node.fs.promises.readFile(full);
 		} catch {
 			/* file vanished or is mid-write — the next event will retry */
 			return;
@@ -69,8 +87,8 @@ export class FolderWatcher {
 	start(): { ok: boolean; error?: string } {
 		if (!this.folder) return { ok: false, error: "no folder configured" };
 		try {
-			if (!fs.existsSync(this.folder)) return { ok: false, error: "folder does not exist" };
-			this.watcher = fs.watch(this.folder, (_event, fileName) => {
+			if (!this.node.fs.existsSync(this.folder)) return { ok: false, error: "folder does not exist" };
+			this.watcher = this.node.fs.watch(this.folder, (_event, fileName) => {
 				if (fileName) this.schedule(fileName.toString());
 			});
 			return { ok: true };
@@ -92,10 +110,10 @@ export class FolderWatcher {
 	}
 
 	private async pollOnce(): Promise<void> {
-		if (!this.folder || !fs.existsSync(this.folder)) return;
+		if (!this.folder || !this.node.fs.existsSync(this.folder)) return;
 		let entries: string[];
 		try {
-			entries = await fs.promises.readdir(this.folder);
+			entries = await this.node.fs.promises.readdir(this.folder);
 		} catch {
 			return;
 		}
@@ -103,7 +121,7 @@ export class FolderWatcher {
 			if (!this.matches(name)) continue;
 			let sig: string;
 			try {
-				const st = await fs.promises.stat(path.join(this.folder, name));
+				const st = await this.node.fs.promises.stat(this.node.path.join(this.folder, name));
 				if (!st.isFile()) continue;
 				sig = `${st.size}:${st.mtimeMs}`;
 			} catch {
@@ -117,8 +135,8 @@ export class FolderWatcher {
 
 	/** Read every matching file already in the folder (used for manual "scan now"). */
 	async scanExisting(): Promise<void> {
-		if (!this.folder || !fs.existsSync(this.folder)) return;
-		const entries = await fs.promises.readdir(this.folder);
+		if (!this.folder || !this.node.fs.existsSync(this.folder)) return;
+		const entries = await this.node.fs.promises.readdir(this.folder);
 		for (const name of entries) {
 			await this.handle(name);
 		}
@@ -130,15 +148,15 @@ export class FolderWatcher {
 	 * overwritten. The subfolder is skipped by scans (directories are ignored).
 	 */
 	async archive(filePath: string, subfolder: string): Promise<void> {
-		const dir = path.join(this.folder, subfolder);
-		await fs.promises.mkdir(dir, { recursive: true });
-		const ext = path.extname(filePath);
-		const stem = path.basename(filePath, ext);
+		const dir = this.node.path.join(this.folder, subfolder);
+		await this.node.fs.promises.mkdir(dir, { recursive: true });
+		const ext = this.node.path.extname(filePath);
+		const stem = this.node.path.basename(filePath, ext);
 		for (let i = 0; ; i++) {
-			const target = path.join(dir, i === 0 ? `${stem}${ext}` : `${stem} ${i}${ext}`);
-			if (fs.existsSync(target)) continue;
-			await fs.promises.rename(filePath, target);
-			this.seen.delete(path.basename(filePath));
+			const target = this.node.path.join(dir, i === 0 ? `${stem}${ext}` : `${stem} ${i}${ext}`);
+			if (this.node.fs.existsSync(target)) continue;
+			await this.node.fs.promises.rename(filePath, target);
+			this.seen.delete(this.node.path.basename(filePath));
 			return;
 		}
 	}
@@ -160,7 +178,12 @@ export class FolderWatcher {
  * export for its optional copy outside the vault; lives here because this module is
  * the one place allowed to touch Node's fs (loaded on demand, desktop only).
  */
-export async function writeExternalFile(folder: string, name: string, data: Uint8Array): Promise<string> {
+export async function writeExternalFile(
+	{ fs, path }: NodeApis,
+	folder: string,
+	name: string,
+	data: Uint8Array
+): Promise<string> {
 	await fs.promises.mkdir(folder, { recursive: true });
 	const target = path.join(folder, name);
 	await fs.promises.writeFile(target, data);

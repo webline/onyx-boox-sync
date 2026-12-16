@@ -18,6 +18,7 @@ import { currentLanguage, t } from "../i18n";
 import { EpubChapter, EpubResource, EpubTocEntry, buildEpub, frontmatterString, stableUuid } from "./epub-package";
 import { invertLightness, luminance } from "./color";
 import { lightVariant } from "./remote";
+import { Rgba, simplifySvgStyles } from "./svg-compat";
 import { needsStacking } from "./table-layout";
 import { OutlineHeading, buildOutline, listedHeadings, mainLevel, removeSections } from "./outline";
 import { fixedSpaces, keepNumbersTogether, keepUnitsTogether } from "./typography";
@@ -142,11 +143,30 @@ function canvasToBytes(canvas: HTMLCanvasElement, type: string): Promise<Uint8Ar
  * when small enough; large rasters are scaled down; photos stored as PNG become JPEG;
  * WebP/AVIF/BMP are re-encoded, because ePub reading systems are only required to support the core image types.
  */
+/** Let the browser work out a colour: mixed with itself, any notation comes back as plain sRGB. */
+function cssColorParser(): (css: string) => Rgba | null {
+	const ctx = createEl("canvas").getContext("2d");
+	return (css) => {
+		if (!ctx) return null;
+		ctx.fillStyle = "#000000"; // stays if the next line is not a valid colour
+		ctx.fillStyle = `color-mix(in srgb, ${css}, ${css})`;
+		const m = /^color\(srgb ([^ )]+) ([^ )]+) ([^ )]+)(?: \/ ([^ )]+))?\)$/.exec(String(ctx.fillStyle));
+		if (!m) return null;
+		const channel = (v: string): number => Math.round(Math.min(1, Math.max(0, Number(v))) * 255);
+		return [channel(m[1]), channel(m[2]), channel(m[3]), Math.round(Number(m[4] ?? 1) * 1000) / 1000];
+	};
+}
+
 async function prepareImage(
 	bytes: Uint8Array,
 	ext: string
 ): Promise<{ data: Uint8Array; mediaType: string; ext: string } | null> {
-	if (ext === "svg") return { data: bytes, mediaType: "image/svg+xml", ext };
+	if (ext === "svg") {
+		const source = new TextDecoder().decode(bytes);
+		const simplified = simplifySvgStyles(source, cssColorParser());
+		const data = simplified === source ? bytes : new TextEncoder().encode(simplified);
+		return { data, mediaType: "image/svg+xml", ext };
+	}
 	if (ext === "gif") return { data: bytes, mediaType: "image/gif", ext };
 	const isPng = ext === "png";
 	const isJpeg = ext === "jpg" || ext === "jpeg";
@@ -193,27 +213,28 @@ interface Fetched {
 	type: string;
 }
 
-async function fetchLocal(url: string): Promise<Fetched> {
-	const blob = await (await fetch(url)).blob();
-	return { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type.split(";")[0].toLowerCase() };
+/**
+ * Read a data: or blob: URL. No network is involved, and requestUrl only speaks
+ * http(s), so XMLHttpRequest is the one way to get at a blob: URL's bytes.
+ */
+function readInMemoryUrl(url: string): Promise<Fetched> {
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		xhr.open("GET", url);
+		xhr.responseType = "arraybuffer";
+		xhr.onload = () =>
+			resolve({
+				bytes: new Uint8Array(xhr.response as ArrayBuffer),
+				type: (xhr.getResponseHeader("content-type") ?? "").split(";")[0].trim().toLowerCase(),
+			});
+		xhr.onerror = () => reject(new Error("in-memory picture is not readable"));
+		xhr.send();
+	});
 }
 
 const REMOTE_TIMEOUT_MS = 15000;
 
 async function fetchRemote(url: string): Promise<Fetched | null> {
-	const controller = new AbortController();
-	const timer = window.setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
-	try {
-		const res = await fetch(url, { cache: "force-cache", signal: controller.signal });
-		if (res.ok) {
-			const blob = await res.blob();
-			return { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type.split(";")[0].toLowerCase() };
-		}
-	} catch {
-		/* CORS or network — retry through Obsidian, which is not bound by CORS */
-	} finally {
-		window.clearTimeout(timer);
-	}
 	const res = await Promise.race([
 		requestUrl({ url, throw: false }),
 		new Promise<null>((resolve) => window.setTimeout(() => resolve(null), REMOTE_TIMEOUT_MS)),
@@ -265,8 +286,7 @@ class ImageCollector {
 	/**
 	 * Copy a picture given by URL into the book: data:/blob: URLs a plugin generated in
 	 * memory, and — when the setting allows — http(s) images the note shows, such as a
-	 * PlantUML diagram from its server. The render already loaded those, so the first
-	 * attempt asks the browser cache; requestUrl covers hosts without CORS.
+	 * PlantUML diagram from its server.
 	 */
 	async addUrl(url: string): Promise<string | null> {
 		const remote = /^https?:/i.test(url);
@@ -274,7 +294,7 @@ class ImageCollector {
 		if (this.byPath.has(url)) return this.byPath.get(url) ?? null;
 		let href: string | null = null;
 		try {
-			const fetched = remote ? await fetchRemote(lightVariant(url)) : await fetchLocal(url);
+			const fetched = remote ? await fetchRemote(lightVariant(url)) : await readInMemoryUrl(url);
 			const ext = fetched ? (MIME_EXTENSIONS[fetched.type] ?? (remote ? "bin" : "")) : "";
 			const prepared = fetched && ext ? await prepareImage(fetched.bytes, ext) : null;
 			if (prepared) {
@@ -309,7 +329,7 @@ class ImageCollector {
 }
 
 function placeholder(text: string): HTMLElement {
-	return createEl("span", { cls: "embed-missing", text: `[${text}]` });
+	return createSpan({ cls: "embed-missing", text: `[${text}]` });
 }
 
 async function replaceEmbeds(root: HTMLElement, images: ImageCollector): Promise<void> {
@@ -404,8 +424,8 @@ function imageLabel(img: Element, src: string): string {
 }
 
 interface MathJaxLike {
-	tex2chtml(source: string, options?: { display?: boolean }): Element;
-	tex2mml(source: string, options?: { display?: boolean }): string;
+	tex2chtml: (source: string, options?: { display?: boolean }) => Element;
+	tex2mml: (source: string, options?: { display?: boolean }) => string;
 }
 
 const TEX_ATTR = "data-booxidian-tex";
@@ -555,7 +575,7 @@ function inlineSvgStyles(root: HTMLElement): void {
 
 function replaceCallouts(root: HTMLElement, keep: WeakSet<Element>): void {
 	for (const callout of Array.from(root.querySelectorAll(".callout")).reverse()) {
-		const box = createEl("div", { cls: "callout" });
+		const box = createDiv({ cls: "callout" });
 		keep.add(box);
 		const inner = callout.querySelector(".callout-title-inner");
 		const content = callout.querySelector(".callout-content");
@@ -598,7 +618,7 @@ function embolden(el: Element): void {
  */
 function stackWideTables(root: HTMLElement, keep: WeakSet<Element>): void {
 	const div = (cls: string): HTMLElement => {
-		const el = createEl("div", { cls });
+		const el = createDiv({ cls });
 		keep.add(el);
 		return el;
 	};
@@ -680,7 +700,7 @@ function rewriteLinks(root: HTMLElement): void {
 			a.removeAttribute("class");
 			continue;
 		}
-		const span = createEl("span");
+		const span = createSpan();
 		span.append(...Array.from(a.childNodes));
 		a.replaceWith(span);
 	}
@@ -733,10 +753,13 @@ function splitChapters(root: HTMLElement, bookTitle: string, level: number): Cha
 	const chapters: ChapterNodes[] = [];
 	let current: ChapterNodes | null = null;
 	for (const node of Array.from(root.childNodes)) {
-		const starts = node instanceof Element && /^h[1-6]$/.test(node.localName) && Number(node.localName[1]) <= level;
+		// nodeName instead of instanceof Element: the note may be rendered in a popout window,
+		// whose Element is a different class.
+		const heading = /^h([1-6])$/i.exec(node.nodeName);
+		const starts = !!heading && Number(heading[1]) <= level;
 		if (starts || !current) {
 			if (!starts && node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) continue;
-			current = { title: starts ? node.textContent?.trim() || bookTitle : bookTitle, box: createEl("div") };
+			current = { title: starts ? node.textContent?.trim() || bookTitle : bookTitle, box: createDiv() };
 			chapters.push(current);
 		}
 		current.box.appendChild(node);
