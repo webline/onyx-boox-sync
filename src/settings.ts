@@ -121,6 +121,8 @@ export interface BooxSyncSettings {
 	 * pictures) into the ePub. Rendering the note loads them anyway; this keeps them.
 	 */
 	epubIncludeRemoteImages: boolean;
+	/** Turn tables too wide for a phone-sized Boox into one block per row. */
+	epubStackWideTables: boolean;
 }
 
 export const DEFAULT_SETTINGS: BooxSyncSettings = {
@@ -164,6 +166,7 @@ export const DEFAULT_SETTINGS: BooxSyncSettings = {
 	epubExportFolder: "Boox/ePub",
 	epubExternalFolder: "",
 	epubIncludeRemoteImages: true,
+	epubStackWideTables: true,
 };
 
 /** The configured external watch folders (one per line, blanks ignored). */

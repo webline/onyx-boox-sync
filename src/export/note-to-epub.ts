@@ -18,6 +18,8 @@ import { currentLanguage, t } from "../i18n";
 import { EpubChapter, EpubResource, EpubTocEntry, buildEpub, frontmatterString, stableUuid } from "./epub-package";
 import { invertLightness, luminance } from "./color";
 import { lightVariant } from "./remote";
+import { needsStacking } from "./table-layout";
+import { fixedSpaces, keepNumbersTogether } from "./typography";
 
 export interface EpubExportResult {
 	vaultPath: string;
@@ -88,7 +90,10 @@ const KEEP_ATTRIBUTES: Record<string, string[]> = {
 };
 
 /** Classes this module assigns itself and the stylesheet styles; all others go. */
-const KEEP_CLASSES = new Set(["callout", "callout-title", "task", "embed-missing", "footnotes"]);
+const KEEP_CLASSES = new Set([
+	"callout", "callout-title", "task", "embed-missing", "footnotes",
+	"record", "record-title", "record-field", "record-label",
+]);
 
 /** Resolve once the renderer's async work (embeds, Mermaid, plugin blocks) has gone quiet. */
 function settle(el: HTMLElement, quietMs = 400, maxMs = 8000): Promise<void> {
@@ -551,19 +556,89 @@ function replaceCallouts(root: HTMLElement, keep: WeakSet<Element>): void {
 		const box = doc.createElement("div");
 		box.className = "callout";
 		keep.add(box);
-		const titleText =
-			callout.querySelector(".callout-title-inner")?.textContent?.trim() ||
-			callout.getAttribute("data-callout") ||
-			"";
-		if (titleText) {
-			const title = doc.createElement("p");
-			title.className = "callout-title";
-			title.textContent = titleText;
-			box.appendChild(title);
-		}
+		const inner = callout.querySelector(".callout-title-inner");
 		const content = callout.querySelector(".callout-content");
+		const title = doc.createElement("p");
+		if (inner?.textContent?.trim()) title.append(...Array.from(inner.childNodes));
+		else title.textContent = callout.getAttribute("data-callout") ?? "";
+		// A callout written entirely on its title line is body text, not a heading —
+		// in bold it would be a black wall.
+		if (content?.textContent?.trim() || content?.querySelector("img, svg, math")) title.className = "callout-title";
+		if (title.textContent?.trim()) box.appendChild(title);
 		if (content) box.append(...Array.from(content.childNodes));
 		callout.replaceWith(box);
+	}
+}
+
+/** Rewrite the prose of `root`; code, formulas and diagrams keep their exact text. */
+function mapText(root: Element, map: (text: string) => string): void {
+	const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	while (walker.nextNode()) {
+		const node = walker.currentNode;
+		if (node.parentElement?.closest("pre, code, svg, math")) continue;
+		const text = node.nodeValue ?? "";
+		const mapped = map(text);
+		if (mapped !== text) node.nodeValue = mapped;
+	}
+}
+
+/** NeoReader ignores font-weight from the stylesheet; only a real <strong> comes out bold. */
+function embolden(el: Element): void {
+	el.querySelectorAll("strong, b").forEach(unwrap);
+	const strong = el.ownerDocument.createElement("strong");
+	strong.append(...Array.from(el.childNodes));
+	el.appendChild(strong);
+}
+
+/**
+ * Turn tables that do not fit a narrow page into one block per row: the first cell
+ * as its title, the others below it as "Column: value" across the full line.
+ * Tables of short values (times, numbers) stay tables.
+ */
+function stackWideTables(root: HTMLElement, keep: WeakSet<Element>): void {
+	const doc = root.ownerDocument;
+	const div = (cls: string): HTMLElement => {
+		const el = doc.createElement("div");
+		el.className = cls;
+		keep.add(el);
+		return el;
+	};
+	const hasContent = (cell: Element): boolean =>
+		!!cell.textContent?.trim() || !!cell.querySelector("img, svg, math");
+
+	// Innermost first: a nested table is settled before its outer one is measured.
+	for (const table of Array.from(root.querySelectorAll("table")).reverse()) {
+		const rows = Array.from(table.rows).map((r) => Array.from(r.cells));
+		// Merged cells have no one-to-one column, so such a table cannot be taken apart.
+		if (rows.some((r) => r.some((c) => c.colSpan > 1 || c.rowSpan > 1))) continue;
+		if (!rows[0]?.every((c) => c.localName === "th")) continue;
+		if (!needsStacking(rows.map((r) => r.map((c) => c.textContent ?? "")))) continue;
+
+		const labels = rows[0].map((c) => c.textContent?.trim() ?? "");
+		const records = rows.slice(1).map((cells) => {
+			const record = div("record");
+			cells.forEach((cell, c) => {
+				if (!hasContent(cell)) return;
+				const line = div(c === 0 ? "record-title" : "record-field");
+				// With two columns the label would only repeat itself on every row.
+				if (c > 0 && labels[c] && labels.length > 2) {
+					const label = doc.createElement("em");
+					label.className = "record-label";
+					label.textContent = `${labels[c]}:`;
+					line.append(label, " ");
+				}
+				line.append(...Array.from(cell.childNodes));
+				record.appendChild(line);
+			});
+			return record;
+		});
+		const caption = table.caption;
+		if (caption) {
+			const p = doc.createElement("p");
+			p.append(...Array.from(caption.childNodes));
+			table.before(p);
+		}
+		table.replaceWith(...records.filter((r) => r.childNodes.length));
 	}
 }
 
@@ -745,7 +820,10 @@ export async function exportNoteToEpub(
 		await replaceEmbeds(stage, images);
 		replaceMath(stage);
 		replaceCallouts(stage, keep);
+		mapText(stage, keepNumbersTogether);
+		if (settings.epubStackWideTables) stackWideTables(stage, keep);
 		replaceTasks(stage);
+		stage.querySelectorAll(".callout-title, .record-title, th").forEach(embolden);
 		replaceDetails(stage);
 		assignHeadingIds(stage);
 		rewriteLinks(stage);
@@ -764,6 +842,10 @@ export async function exportNoteToEpub(
 		for (const h of Array.from(c.box.querySelectorAll("h1, h2, h3"))) {
 			const text = h.textContent?.trim();
 			if (text) toc.push({ title: text, href: `${hrefs[i]}#${h.id}`, level: Number(h.localName[1]) });
+		}
+		// After the contents list was read from them: it should keep ordinary spaces.
+		for (const el of Array.from(c.box.querySelectorAll("h1, h2, h3, h4, h5, h6, .callout-title, .record-title"))) {
+			mapText(el, fixedSpaces);
 		}
 		return { href: hrefs[i], title: c.title, body: serializeChildren(c.box) };
 	});

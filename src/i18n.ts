@@ -165,6 +165,9 @@ const EN = {
 	"set.epubRemote.name": "Include web images",
 	"set.epubRemote.desc":
 		"Copy images the note loads from the web (e.g. PlantUML diagrams from their server) into the ePub, so they are readable offline. Off: they appear as a short placeholder.",
+	"set.epubTables.name": "Split wide tables",
+	"set.epubTables.desc":
+		"Tables with long texts become one block per row, readable on a phone-sized Boox (Palma). Tables of short values stay tables. Off: every table keeps its columns, e.g. for a 10-inch device.",
 	"set.reset.name": "Reset import history",
 	"set.reset.desc": "Forget which files were imported ({count} tracked). Re-scanning will re-import them.",
 	"set.reset.button": "Reset",
@@ -323,6 +326,9 @@ const DE: Record<Key, string> = {
 	"set.epubRemote.name": "Bilder aus dem Netz übernehmen",
 	"set.epubRemote.desc":
 		"Bilder, die die Notiz aus dem Netz lädt (z. B. PlantUML-Diagramme vom Server), ins ePub kopieren, damit sie offline lesbar sind. Aus: Sie erscheinen als kurzer Platzhalter.",
+	"set.epubTables.name": "Breite Tabellen auflösen",
+	"set.epubTables.desc":
+		"Tabellen mit langen Texten werden zu einem Block pro Zeile, lesbar auch auf einem Boox im Handyformat (Palma). Tabellen mit kurzen Werten bleiben Tabellen. Aus: Jede Tabelle behält ihre Spalten, z. B. für ein 10-Zoll-Gerät.",
 	"set.reset.name": "Import-Historie zurücksetzen",
 	"set.reset.desc": "Vergessen, welche Dateien importiert wurden ({count} erfasst). Erneutes Scannen importiert sie wieder.",
 	"set.reset.button": "Zurücksetzen",

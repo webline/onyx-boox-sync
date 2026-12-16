@@ -163,3 +163,39 @@ test("lightVariant asks PlantUML for the light SVG and leaves other URLs alone",
 	assert.strictEqual(lightVariant("https://www.plantuml.com/plantuml/dsvg/ABC"), "https://www.plantuml.com/plantuml/svg/ABC");
 	assert.strictEqual(lightVariant("https://example.com/dpng/x.png"), "https://example.com/dpng/x.png");
 });
+
+test("typography protects titles and numbers from justification", async () => {
+	const { fixedSpaces, keepNumbersTogether } = await bundleFromSource(`export * from "./src/export/typography";`, "typo-");
+	assert.strictEqual(fixedSpaces("Gezeiten in Perros"), "Gezeiten\u2005in\u2005Perros");
+	assert.strictEqual(keepNumbersTogether("Mairie: 02 96 49 20 20."), "Mairie: 02\u00a096\u00a049\u00a020\u00a020.");
+	assert.strictEqual(keepNumbersTogether("am 24. und 31.12. um 14 Uhr"), "am 24. und 31.12. um 14 Uhr");
+	const list = "10 20 30 40 50 60 70 80 90";
+	assert.strictEqual(keepNumbersTogether(list), list);
+});
+
+test("needsStacking splits prose tables and keeps tables of short values", async () => {
+	const { needsStacking } = await bundleFromSource(`export { needsStacking } from "./src/export/table-layout";`, "tables-");
+	const tides = [
+		["Tag", "Niedrigwasser", "Hochwasser", "Koeff."],
+		["So 20.12.", "08:43 · 21:19", "02:21 · 14:52", "51/55"],
+		["Fr 25.12.", "00:57 · 13:23", "06:55 · 19:23", "97/99"],
+	];
+	assert.strictEqual(needsStacking(tides), false);
+	const places = [
+		["Ort", "Was", "km", "Winter-Hinweis"],
+		[
+			"Plougrescant – Le Gouffre & Castel Meur",
+			"Das berühmte Haus zwischen zwei Felsen, daneben eine Felsschlucht, in die bei Sturm die See hineinkracht.",
+			"25",
+			"Top-Motiv. Das Haus ist privat, also nur vom Weg aus fotografieren.",
+		],
+	];
+	assert.strictEqual(needsStacking(places), true);
+	const manyColumns = [Array.from({ length: 9 }, (_, i) => `Spalte${i}`), Array(9).fill("1")];
+	assert.strictEqual(needsStacking(manyColumns), true);
+	assert.strictEqual(needsStacking([["Nur Kopf", "x".repeat(99)]]), false, "header without rows");
+	assert.strictEqual(needsStacking([["", ""], ["", ""]]), false);
+	const wide = ["x".repeat(16), "y".repeat(16)];
+	assert.strictEqual(needsStacking([["A", "B", "Tel"], [...wide, "02 96 55 18 55"]]), false);
+	assert.strictEqual(needsStacking([["A", "B", "Tel"], [...wide, "02\u00a096\u00a055\u00a018\u00a055"]]), true, "no-break group");
+});

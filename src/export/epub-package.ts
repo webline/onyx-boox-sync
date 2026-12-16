@@ -93,17 +93,21 @@ export async function stableUuid(input: string): Promise<string> {
  * line-height, so NeoReader's own font and spacing settings stay in charge; pure
  * black/grey, no colour cues that vanish on a greyscale panel; code wraps instead of
  * running off a page that cannot scroll. Left-aligned, because justified text tears
- * wide gaps into the short lines of a phone-sized Boox (Palma). Set on the blocks too:
- * a reader rule for p would beat the value inherited from body.
+ * wide gaps into the short lines of a phone-sized Boox (Palma). NeoReader justified
+ * headings and table cells in spite of plain left rules (seen on a Palma 3). With
+ * !important it obeys in table cells but not in headings and paragraphs, so wide tables
+ * are taken apart (table-layout.ts) and titles get fixed spaces (typography.ts).
+ * Callouts have a bar instead of a frame and may break: NeoReader drew the frame of a
+ * box taller than the page through its title.
  */
 export const EPUB_CSS = `@charset "UTF-8";
 body { text-align: left; hyphens: auto; -webkit-hyphens: auto; -epub-hyphens: auto; widows: 2; orphans: 2; }
-h1, h2, h3, h4, h5, h6 { text-align: left; hyphens: manual; -webkit-hyphens: manual; -epub-hyphens: manual; page-break-after: avoid; break-after: avoid; margin: 1.2em 0 0.5em; }
+h1, h2, h3, h4, h5, h6 { hyphens: manual; -webkit-hyphens: manual; -epub-hyphens: manual; page-break-after: avoid; break-after: avoid; margin: 1.2em 0 0.5em; }
 h1 { font-size: 1.6em; }
 h2 { font-size: 1.35em; }
 h3 { font-size: 1.15em; }
 h4, h5, h6 { font-size: 1em; }
-p, li, dd, blockquote { text-align: left; }
+p, li, dd, blockquote, div, th, td, h1, h2, h3, h4, h5, h6 { text-align: left !important; }
 p { margin: 0 0 0.7em; }
 a { color: inherit; text-decoration: underline; }
 img { display: block; max-width: 100%; height: auto; margin: 0.5em auto; page-break-inside: avoid; break-inside: avoid; }
@@ -112,23 +116,27 @@ blockquote { margin: 0.8em 0 0.8em 0.6em; padding-left: 0.8em; border-left: 3px 
 pre { box-sizing: border-box; max-width: 100%; white-space: pre-wrap; word-wrap: break-word; font-family: monospace; font-size: 0.85em; text-align: left; border: 1px solid #888; padding: 0.5em; page-break-inside: avoid; break-inside: avoid; }
 math[display="block"] { display: block; text-align: center; margin: 0.6em 0; }
 code { font-family: monospace; font-size: 0.9em; }
-table { border-collapse: collapse; margin: 0.8em 0; text-align: left; font-size: 0.9em; }
-th, td { border: 1px solid #000; padding: 0.25em 0.45em; vertical-align: top; }
+table { border-collapse: collapse; margin: 0.8em 0; max-width: 100%; font-size: 0.85em; }
+th, td { border: 1px solid #000; padding: 0.25em 0.3em; vertical-align: top; }
 th { font-weight: bold; }
+.record { border-top: 1px solid #888; margin: 0; padding: 0.6em 0; }
+.record-title { font-weight: bold; margin-bottom: 0.2em; page-break-after: avoid; break-after: avoid; }
+.record-field { margin: 0 0 0.2em; }
+.record-label { font-style: italic; }
 hr { border: 0; border-top: 1px solid #000; margin: 1.2em 15%; }
 mark { background: #d0d0d0; color: #000; }
 ul, ol { margin: 0 0 0.7em; padding-left: 1.4em; }
 li > p { margin: 0; }
 li.task { list-style: none; margin-left: -1.2em; }
-.callout { border: 1px solid #000; border-left-width: 4px; padding: 0.4em 0.7em; margin: 0.9em 0; page-break-inside: avoid; break-inside: avoid; }
-.callout-title { font-weight: bold; margin-bottom: 0.3em; text-align: left; }
+.callout { border-left: 5px solid #000; padding: 0.1em 0 0.1em 0.8em; margin: 1em 0; }
+.callout-title { font-weight: bold; margin-bottom: 0.3em; }
 .embed-missing { font-style: italic; }
 .footnotes { font-size: 0.85em; border-top: 1px solid #000; margin-top: 2em; padding-top: 0.5em; }
 .footnotes > hr { display: none; }
 .titlepage { text-align: center; margin-top: 30%; }
-.titlepage h1 { font-size: 1.5em; text-align: center; }
-.titlepage .author { font-size: 1.2em; margin-top: 1em; text-align: center; }
-.titlepage .note { font-size: 0.85em; margin-top: 3em; text-align: center; }
+.titlepage h1 { font-size: 1.5em; text-align: center !important; }
+.titlepage .author { font-size: 1.2em; margin-top: 1em; text-align: center !important; }
+.titlepage .note { font-size: 0.85em; margin-top: 3em; text-align: center !important; }
 `;
 
 function xhtmlDocument(title: string, lang: string, body: string): string {
