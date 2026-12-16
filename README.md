@@ -184,6 +184,8 @@ Your API keys are stored in the plugin's own settings (`data.json` in your vault
 > [!NOTE]
 > A static scan of the bundle counts ~12 potential network call sites - these are the request paths for the cloud providers above (Anthropic and OpenAI-compatible) and the web-image download of the ePub export, not calls that fire on their own. They only execute when you actively transcribe a page with a cloud engine, or export a note that shows web images.
 
+**Access outside the vault (desktop only).** Obsidian's plugin check reports direct filesystem access, because folders outside the vault are only reachable through Node's `fs`. Booxidian uses it for the folders you enter in the settings, and nothing else: it reads exports from the watch folders, moves them to `imported/` there if you turn on archiving, and writes the extra ePub copy if you set a folder for it. On mobile this code is never loaded.
+
 
 ## The export format
 

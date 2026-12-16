@@ -1,7 +1,7 @@
 {
 	"id": "onyx-boox-sync",
 	"name": "Booxidian",
-	"version": "1.4.4",
+	"version": "1.4.5",
 	"minAppVersion": "1.13.0",
 	"description": "Imports Onyx Boox exports into your vault: reading highlights, handwriting and annotated PDFs, with optional handwriting transcription. Watches folders on desktop.",
 	"author": "Detlef Beyer",

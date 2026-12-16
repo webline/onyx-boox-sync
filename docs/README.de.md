@@ -178,6 +178,8 @@ Deine API-Keys liegen in den plugin-eigenen Einstellungen (`data.json` in deinem
 > [!NOTE]
 > Ein statischer Scan des Bundles zählt ~12 potenzielle Netzwerk-Aufrufstellen - das sind die Request-Pfade der obigen Cloud-Anbieter (Anthropic und OpenAI-kompatibel) und der Bild-Download des ePub-Exports, keine Aufrufe, die von selbst feuern. Sie werden nur ausgeführt, wenn du eine Seite aktiv mit einer Cloud-Engine transkribierst oder eine Notiz mit Bildern aus dem Netz exportierst.
 
+**Zugriff außerhalb des Vaults (nur Desktop).** Obsidians Plugin-Prüfung meldet direkten Dateisystemzugriff, weil Ordner außerhalb des Vaults nur über Nodes `fs` erreichbar sind. Booxidian nutzt ihn nur für die Ordner, die du in den Einstellungen einträgst: Es liest Exporte aus den überwachten Ordnern, verschiebt sie dort nach `imported/`, wenn du das Archivieren einschaltest, und schreibt die zusätzliche ePub-Kopie, wenn du dafür einen Ordner angibst. Auf Mobilgeräten wird dieser Code nie geladen.
+
 
 ## Das Exportformat
 

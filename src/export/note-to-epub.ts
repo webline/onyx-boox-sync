@@ -164,7 +164,7 @@ async function prepareImage(
 	if (scale === 1 && isPng && bytes.length <= PNG_KEEP_BYTES) return { data: bytes, mediaType: "image/png", ext };
 	if (scale === 1 && isJpeg) return { data: bytes, mediaType: "image/jpeg", ext: "jpg" };
 
-	const canvas = activeDocument.createElement("canvas");
+	const canvas = createEl("canvas");
 	canvas.width = Math.max(1, Math.round(bitmap.width * scale));
 	canvas.height = Math.max(1, Math.round(bitmap.height * scale));
 	const ctx = canvas.getContext("2d");
@@ -227,7 +227,6 @@ class ImageCollector {
 	readonly resources: EpubResource[] = [];
 	skipped = 0;
 	private readonly byPath = new Map<string, string | null>();
-	private resourceIndex: Map<string, TFile> | null = null;
 
 	constructor(
 		private readonly app: App,
@@ -243,17 +242,24 @@ class ImageCollector {
 
 	/**
 	 * Map a rendered <img src> (an app:// or capacitor:// resource URL) back to its
-	 * vault file. Built lazily and only when such an image exists.
+	 * vault file. The note's own resource URL shows what precedes a vault path, so the
+	 * file is looked up directly instead of going through every file in the vault.
 	 */
 	resolveResourceUrl(src: string): TFile | null {
-		if (!this.resourceIndex) {
-			this.resourceIndex = new Map();
-			for (const f of this.app.vault.getFiles()) {
-				if (!IMAGE_EXTENSIONS.has(f.extension.toLowerCase())) continue;
-				this.resourceIndex.set(this.app.vault.getResourcePath(f).split("?")[0], f);
-			}
+		// The URL carries the name as it is on disk, where an umlaut may be decomposed;
+		// Obsidian's vault paths are always NFC.
+		const decode = (url: string): string => decodeURIComponent(url.split("?")[0]).normalize("NFC");
+		try {
+			const own = decode(this.app.vault.adapter.getResourcePath(this.sourcePath));
+			const url = decode(src);
+			if (!own.endsWith(this.sourcePath)) return null;
+			const root = own.slice(0, -this.sourcePath.length);
+			if (!url.startsWith(root)) return null;
+			const file = this.app.vault.getFileByPath(url.slice(root.length));
+			return file && IMAGE_EXTENSIONS.has(file.extension.toLowerCase()) ? file : null;
+		} catch {
+			return null; // not a valid URL encoding, so not one of Obsidian's
 		}
-		return this.resourceIndex.get(src.split("?")[0]) ?? null;
 	}
 
 	/**
@@ -302,15 +308,11 @@ class ImageCollector {
 	}
 }
 
-function placeholder(doc: Document, text: string): HTMLElement {
-	const span = doc.createElement("span");
-	span.className = "embed-missing";
-	span.textContent = `[${text}]`;
-	return span;
+function placeholder(text: string): HTMLElement {
+	return createEl("span", { cls: "embed-missing", text: `[${text}]` });
 }
 
 async function replaceEmbeds(root: HTMLElement, images: ImageCollector): Promise<void> {
-	const doc = root.ownerDocument;
 	// Innermost first, so a note embed is unwrapped only after its own embeds are done.
 	const embeds = Array.from(root.querySelectorAll(".internal-embed")).reverse();
 	for (const embed of embeds) {
@@ -322,13 +324,13 @@ async function replaceEmbeds(root: HTMLElement, images: ImageCollector): Promise
 		if (target && IMAGE_EXTENSIONS.has(ext)) {
 			const href = await images.add(target);
 			if (href) {
-				const img = doc.createElement("img");
+				const img = createEl("img");
 				img.setAttribute("src", href);
 				const alt = embed.getAttribute("alt");
 				img.setAttribute("alt", alt && alt !== link ? alt : target.basename);
 				embed.replaceWith(img);
 			} else {
-				embed.replaceWith(placeholder(doc, label));
+				embed.replaceWith(placeholder(label));
 			}
 			continue;
 		}
@@ -352,7 +354,7 @@ async function replaceEmbeds(root: HTMLElement, images: ImageCollector): Promise
 			(alone ? parent : embed).replaceWith(...Array.from(content.childNodes));
 			continue;
 		}
-		embed.replaceWith(placeholder(doc, label));
+		embed.replaceWith(placeholder(label));
 	}
 
 	for (const img of Array.from(root.querySelectorAll("img"))) {
@@ -374,7 +376,7 @@ async function replaceEmbeds(root: HTMLElement, images: ImageCollector): Promise
 			// Not copied (remote images switched off, unreachable or unsupported): ePub
 			// forbids remote images, and the Boox is usually offline while reading.
 			images.skipped++;
-			img.replaceWith(placeholder(img.ownerDocument, imageLabel(img, src)));
+			img.replaceWith(placeholder(imageLabel(img, src)));
 		}
 	}
 }
@@ -484,7 +486,7 @@ function replaceMath(root: HTMLElement): void {
 		const display = container.getAttribute(DISPLAY_ATTR) === "block" || container.getAttribute("display") === "true";
 		const math = tex ? texToMathMl(doc, tex, display) : null;
 		if (math) container.replaceWith(math);
-		else container.replaceWith(placeholder(doc, tex || container.textContent?.trim() || "math"));
+		else container.replaceWith(placeholder(tex || container.textContent?.trim() || "math"));
 	}
 }
 
@@ -552,14 +554,12 @@ function inlineSvgStyles(root: HTMLElement): void {
 }
 
 function replaceCallouts(root: HTMLElement, keep: WeakSet<Element>): void {
-	const doc = root.ownerDocument;
 	for (const callout of Array.from(root.querySelectorAll(".callout")).reverse()) {
-		const box = doc.createElement("div");
-		box.className = "callout";
+		const box = createEl("div", { cls: "callout" });
 		keep.add(box);
 		const inner = callout.querySelector(".callout-title-inner");
 		const content = callout.querySelector(".callout-content");
-		const title = doc.createElement("p");
+		const title = createEl("p");
 		if (inner?.textContent?.trim()) title.append(...Array.from(inner.childNodes));
 		else title.textContent = callout.getAttribute("data-callout") ?? "";
 		// A callout written entirely on its title line is body text, not a heading —
@@ -586,7 +586,7 @@ function mapText(root: Element, map: (text: string) => string): void {
 /** NeoReader ignores font-weight from the stylesheet; only a real <strong> comes out bold. */
 function embolden(el: Element): void {
 	el.querySelectorAll("strong, b").forEach(unwrap);
-	const strong = el.ownerDocument.createElement("strong");
+	const strong = createEl("strong");
 	strong.append(...Array.from(el.childNodes));
 	el.appendChild(strong);
 }
@@ -597,10 +597,8 @@ function embolden(el: Element): void {
  * Tables of short values (times, numbers) stay tables.
  */
 function stackWideTables(root: HTMLElement, keep: WeakSet<Element>): void {
-	const doc = root.ownerDocument;
 	const div = (cls: string): HTMLElement => {
-		const el = doc.createElement("div");
-		el.className = cls;
+		const el = createEl("div", { cls });
 		keep.add(el);
 		return el;
 	};
@@ -623,9 +621,7 @@ function stackWideTables(root: HTMLElement, keep: WeakSet<Element>): void {
 				const line = div(c === 0 ? "record-title" : "record-field");
 				// With two columns the label would only repeat itself on every row.
 				if (c > 0 && labels[c] && labels.length > 2) {
-					const label = doc.createElement("em");
-					label.className = "record-label";
-					label.textContent = `${labels[c]}:`;
+					const label = createEl("em", { cls: "record-label", text: `${labels[c]}:` });
 					line.append(label, " ");
 				}
 				line.append(...Array.from(cell.childNodes));
@@ -635,7 +631,7 @@ function stackWideTables(root: HTMLElement, keep: WeakSet<Element>): void {
 		});
 		const caption = table.caption;
 		if (caption) {
-			const p = doc.createElement("p");
+			const p = createEl("p");
 			p.append(...Array.from(caption.childNodes));
 			table.before(p);
 		}
@@ -652,10 +648,9 @@ function replaceTasks(root: HTMLElement): void {
 }
 
 function replaceDetails(root: HTMLElement): void {
-	const doc = root.ownerDocument;
 	for (const summary of Array.from(root.querySelectorAll("summary"))) {
-		const p = doc.createElement("p");
-		const strong = doc.createElement("strong");
+		const p = createEl("p");
+		const strong = createEl("strong");
 		strong.append(...Array.from(summary.childNodes));
 		p.appendChild(strong);
 		summary.replaceWith(p);
@@ -667,7 +662,6 @@ function replaceDetails(root: HTMLElement): void {
  * links to a heading of this note become in-book anchors once headings have ids.
  */
 function rewriteLinks(root: HTMLElement): void {
-	const doc = root.ownerDocument;
 	const headingIds = new Map<string, string>();
 	for (const h of Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
 		const key = (h.getAttribute("data-heading") ?? h.textContent ?? "").trim().toLowerCase();
@@ -686,7 +680,7 @@ function rewriteLinks(root: HTMLElement): void {
 			a.removeAttribute("class");
 			continue;
 		}
-		const span = doc.createElement("span");
+		const span = createEl("span");
 		span.append(...Array.from(a.childNodes));
 		a.replaceWith(span);
 	}
@@ -736,14 +730,13 @@ interface ChapterNodes {
  * starts on a fresh page on the device.
  */
 function splitChapters(root: HTMLElement, bookTitle: string, level: number): ChapterNodes[] {
-	const doc = root.ownerDocument;
 	const chapters: ChapterNodes[] = [];
 	let current: ChapterNodes | null = null;
 	for (const node of Array.from(root.childNodes)) {
 		const starts = node instanceof Element && /^h[1-6]$/.test(node.localName) && Number(node.localName[1]) <= level;
 		if (starts || !current) {
 			if (!starts && node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) continue;
-			current = { title: starts ? node.textContent?.trim() || bookTitle : bookTitle, box: doc.createElement("div") };
+			current = { title: starts ? node.textContent?.trim() || bookTitle : bookTitle, box: createEl("div") };
 			chapters.push(current);
 		}
 		current.box.appendChild(node);
