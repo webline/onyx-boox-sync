@@ -81,3 +81,36 @@ a.booxidian-bmc {
 	visibility: hidden;
 	pointer-events: none;
 }
+
+/* ePub export dialog: a long note has many sections, the buttons must stay in reach. */
+.booxidian-epub-sections {
+	max-height: 38vh;
+	overflow-y: auto;
+	margin-bottom: 12px;
+	padding: 6px 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+}
+
+.booxidian-epub-sections label {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 4px 0;
+}
+
+.booxidian-epub-sections label.is-sub {
+	padding-inline-start: 24px;
+}
+
+.booxidian-epub-sections input {
+	flex: 0 0 auto;
+}
+
+.booxidian-epub-title .setting-item-control {
+	flex: 1 1 65%;
+}
+
+.booxidian-epub-title input {
+	width: 100%;
+}

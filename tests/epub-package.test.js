@@ -165,12 +165,20 @@ test("lightVariant asks PlantUML for the light SVG and leaves other URLs alone",
 });
 
 test("typography protects titles and numbers from justification", async () => {
-	const { fixedSpaces, keepNumbersTogether } = await bundleFromSource(`export * from "./src/export/typography";`, "typo-");
+	const { fixedSpaces, keepNumbersTogether, keepUnitsTogether } = await bundleFromSource(`export * from "./src/export/typography";`, "typo-");
 	assert.strictEqual(fixedSpaces("Gezeiten in Perros"), "Gezeiten\u2005in\u2005Perros");
 	assert.strictEqual(keepNumbersTogether("Mairie: 02 96 49 20 20."), "Mairie: 02\u00a096\u00a049\u00a020\u00a020.");
 	assert.strictEqual(keepNumbersTogether("am 24. und 31.12. um 14 Uhr"), "am 24. und 31.12. um 14 Uhr");
 	const list = "10 20 30 40 50 60 70 80 90";
 	assert.strictEqual(keepNumbersTogether(list), list);
+
+	const u = (s) => keepUnitsTogether(s).replace(/\u202f/g, "_");
+	assert.strictEqual(u("Schraube 1 in der Achse: 50 Nm, 6× im Wechsel"), "Schraube 1 in der Achse: 50_Nm, 6× im Wechsel");
+	assert.strictEqual(u("ca. 8 h 15 min, 7,50 €, 6–10 °C"), "ca. 8_h 15_min, 7,50_€, 6–10_°C");
+	assert.strictEqual(u("Vorderrad (S. 214–217), M6 × 12"), "Vorderrad (S._214–217), M6_×_12");
+	assert.strictEqual(u("2 mehr, 3 lange, 4 möglich, 5 Sterne"), "2 mehr, 3 lange, 4 möglich, 5 Sterne");
+	assert.strictEqual(u("Auf der Seite 5 Uhren"), "Auf der Seite_5 Uhren");
+	assert.strictEqual(fixedSpaces("a 02\u00a096"), "a\u200502\u202f96");
 });
 
 test("needsStacking splits prose tables and keeps tables of short values", async () => {
@@ -198,4 +206,56 @@ test("needsStacking splits prose tables and keeps tables of short values", async
 	const wide = ["x".repeat(16), "y".repeat(16)];
 	assert.strictEqual(needsStacking([["A", "B", "Tel"], [...wide, "02 96 55 18 55"]]), false);
 	assert.strictEqual(needsStacking([["A", "B", "Tel"], [...wide, "02\u00a096\u00a055\u00a018\u00a055"]]), true, "no-break group");
+});
+
+test("outline: sections are listed and cut with everything below them", async () => {
+	const o = await bundleFromSource(`export * from "./src/export/outline";`, "outline-");
+	const raw = [
+		"---", "a: 1", "---", "# Titel", "Vorspann[^1]", "## A", "Text A", "### A1", "Text A1",
+		"## **B** [[X|Tiden]]", "Text B", "```", "# kein Titel", "```", "[^1]: Fußnote", "    weiter", "## A", "Text A zwei", "",
+	].join("\n");
+	const at = (line, n = 0) => {
+		let i = -1;
+		for (let k = 0; k <= n; k++) i = raw.indexOf("\n" + line + "\n", i + 1);
+		return { start: { offset: i + 1 } };
+	};
+	const headings = [
+		{ heading: "Titel", level: 1, position: at("# Titel") },
+		{ heading: "A", level: 2, position: at("## A") },
+		{ heading: "A1", level: 3, position: at("### A1") },
+		{ heading: "**B** [[X|Tiden]]", level: 2, position: at("## **B** [[X|Tiden]]") },
+		{ heading: "A", level: 2, position: at("## A", 1) },
+	];
+	const outline = o.buildOutline(raw, headings);
+	assert.deepStrictEqual(outline.map((h) => h.key), ["1|Titel", "2|A", "3|A1", "2|B Tiden", "2|A|2"]);
+	assert.deepStrictEqual(o.listedHeadings(outline).map((h) => h.text), ["A", "A1", "B Tiden", "A"], "title is not a section");
+
+	const noA = o.removeSections(raw, outline, ["2|A", "3|A1"]);
+	assert.doesNotMatch(noA, /Text A\n|Text A1/);
+	assert.match(noA, /Vorspann[^]*Text B[^]*Text A zwei/);
+	const noB = o.removeSections(raw, outline, ["2|B Tiden"]);
+	assert.doesNotMatch(noB, /Text B|kein Titel/);
+	assert.match(noB, /\[\^1\]: Fußnote\n {4}weiter/, "footnote used elsewhere survives");
+	assert.strictEqual(o.removeSections(raw, outline, ["2|gibt es nicht"]), raw);
+
+	assert.throws(() => o.buildOutline("neu\n" + raw, headings), o.StaleOutlineError);
+	assert.strictEqual(o.mainLevel([1, 2, 3]), 2);
+	assert.strictEqual(o.mainLevel([1, 2, 1]), 1);
+	assert.strictEqual(o.mainLevel([]), 1);
+});
+
+test("contents page follows the title page and links into the chapters", async () => {
+	const base = {
+		title: "T", language: "de", identifier: "x", modified: new Date("2026-12-16T10:00:00Z"), resources: [],
+		chapters: [{ href: "chapter-1.xhtml", title: "A", body: '<h2 id="h-1">A B</h2>' }],
+		toc: [{ title: "A B", href: "chapter-1.xhtml#h-1", level: 2 }],
+	};
+	const files = async (book) => Object.fromEntries(readZip(await mod.buildEpub(book)).map((e) => [e.name, text(e)]));
+	const withToc = await files({ ...base, contents: { heading: "Inhalt", entries: base.toc } });
+	assert.match(withToc["OEBPS/content.opf"], /idref="titlepage"\/>\s*<itemref idref="contents"\/>\s*<itemref idref="chap-1"/);
+	assert.match(withToc["OEBPS/contents.xhtml"], /<a href="chapter-1.xhtml#h-1">A\u2005B<\/a>/);
+	assert.match(withToc["OEBPS/nav.xhtml"], />A B<\/a>/);
+	const without = await files(base);
+	assert.strictEqual(without["OEBPS/contents.xhtml"], undefined);
+	assert.doesNotMatch(without["OEBPS/content.opf"], /contents/);
 });

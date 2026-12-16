@@ -123,6 +123,14 @@ export interface BooxSyncSettings {
 	epubIncludeRemoteImages: boolean;
 	/** Turn tables too wide for a phone-sized Boox into one block per row. */
 	epubStackWideTables: boolean;
+	/** Ask for title, sections and options before every export. */
+	epubShowDialog: boolean;
+	/** Linked table of contents on its own page at the start of the book. */
+	epubToc: boolean;
+	/** Start every main section on a new page, not only every H1. */
+	epubSectionPages: boolean;
+	/** Sections left out of the last export, per note path (keys from outline.ts). */
+	epubExcludedSections: Record<string, string[]>;
 }
 
 export const DEFAULT_SETTINGS: BooxSyncSettings = {
@@ -167,6 +175,10 @@ export const DEFAULT_SETTINGS: BooxSyncSettings = {
 	epubExternalFolder: "",
 	epubIncludeRemoteImages: true,
 	epubStackWideTables: true,
+	epubShowDialog: true,
+	epubToc: true,
+	epubSectionPages: false,
+	epubExcludedSections: {},
 };
 
 /** The configured external watch folders (one per line, blanks ignored). */

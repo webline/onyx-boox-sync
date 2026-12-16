@@ -20,7 +20,9 @@ import { importBooxPdfWithNotice, retranscribeActiveNote } from "./importer/impo
 // the module itself is loaded on demand (desktop only) — see loadWatcherModule().
 import type { FolderWatcher } from "./watcher/folder-watcher";
 import { pdf2macmdApi } from "./transcribe/transcribe-handwriting";
-import { exportNoteToEpub } from "./export/note-to-epub";
+import { exportNoteToEpub, noteOutline, noteTitle } from "./export/note-to-epub";
+import { EpubExportModal } from "./export/export-modal";
+import { StaleOutlineError } from "./export/outline";
 import { t, setLanguage } from "./i18n";
 import { LOGO_DATA_URI } from "./logo";
 
@@ -186,6 +188,17 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 
 	/** Export a note as an ePub; the external copy is desktop-only and best effort. */
 	async exportEpub(file: TFile): Promise<void> {
+		let title: string | undefined;
+		if (this.settings.epubShowDialog) {
+			try {
+				const choice = await this.askForEpubOptions(file);
+				if (!choice) return;
+				title = choice.title;
+			} catch (e) {
+				new Notice(this.epubErrorText(e));
+				return;
+			}
+		}
 		new Notice(t("notice.epubExporting", { name: file.basename }));
 		const mod = await loadWatcherModule();
 		let externalError: string | null = null;
@@ -201,7 +214,7 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 				}
 			: undefined;
 		try {
-			const result = await exportNoteToEpub(this.app, this.settings, file, writeExternal);
+			const result = await exportNoteToEpub(this.app, this.settings, file, { title, writeExternal });
 			if (externalError) new Notice(t("notice.epubExternalFailed", { error: externalError }));
 			else if (result.externalPath)
 				new Notice(t("notice.epubDoneExternal", { path: result.vaultPath, external: result.externalPath }));
@@ -209,8 +222,34 @@ export default class OnyxBooxSyncPlugin extends Plugin {
 			if (result.skippedImages > 0) new Notice(t("notice.epubSkippedImages", { count: result.skippedImages }));
 		} catch (e) {
 			console.error("Booxidian: ePub export failed", e);
-			new Notice(t("notice.epubFailed", { error: e instanceof Error ? e.message : String(e) }));
+			new Notice(this.epubErrorText(e));
 		}
+	}
+
+	private epubErrorText(e: unknown): string {
+		if (e instanceof StaleOutlineError) return t("notice.epubStale");
+		return t("notice.epubFailed", { error: e instanceof Error ? e.message : String(e) });
+	}
+
+	/** Show the export dialog and remember its answers for the next export. */
+	private async askForEpubOptions(file: TFile): Promise<{ title: string } | null> {
+		const s = this.settings;
+		const choice = await new EpubExportModal(this.app, await noteOutline(this.app, file), {
+			title: noteTitle(this.app, file),
+			toc: s.epubToc,
+			sectionPages: s.epubSectionPages,
+			stackWideTables: s.epubStackWideTables,
+			excluded: s.epubExcludedSections[file.path] ?? [],
+		}).ask();
+		if (!choice) return null;
+		s.epubToc = choice.toc;
+		s.epubSectionPages = choice.sectionPages;
+		s.epubStackWideTables = choice.stackWideTables;
+		// A fresh object: the default one is shared with DEFAULT_SETTINGS.
+		const { [file.path]: _previous, ...others } = s.epubExcludedSections;
+		s.epubExcludedSections = choice.excluded.length ? { ...others, [file.path]: choice.excluded } : others;
+		await this.saveSettings();
+		return { title: choice.title };
 	}
 
 	/**
@@ -449,6 +488,12 @@ class BooxSyncSettingTab extends PluginSettingTab {
 				control: { type: "toggle", key: "epubIncludeRemoteImages" } },
 			{ name: t("set.epubTables.name"), desc: t("set.epubTables.desc"),
 				control: { type: "toggle", key: "epubStackWideTables" } },
+			{ name: t("epubDialog.toc.name"), desc: t("epubDialog.toc.desc"),
+				control: { type: "toggle", key: "epubToc" } },
+			{ name: t("epubDialog.sectionPages.name"), desc: t("epubDialog.sectionPages.desc"),
+				control: { type: "toggle", key: "epubSectionPages" } },
+			{ name: t("set.epubDialog.name"), desc: t("set.epubDialog.desc"),
+				control: { type: "toggle", key: "epubShowDialog" } },
 
 			{ name: t("set.reset.name"), desc: t("set.reset.desc", { count: s.processedHashes.length }),
 				render: (setting) => this.renderReset(setting) },

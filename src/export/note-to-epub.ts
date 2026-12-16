@@ -19,7 +19,8 @@ import { EpubChapter, EpubResource, EpubTocEntry, buildEpub, frontmatterString, 
 import { invertLightness, luminance } from "./color";
 import { lightVariant } from "./remote";
 import { needsStacking } from "./table-layout";
-import { fixedSpaces, keepNumbersTogether } from "./typography";
+import { OutlineHeading, buildOutline, listedHeadings, mainLevel, removeSections } from "./outline";
+import { fixedSpaces, keepNumbersTogether, keepUnitsTogether } from "./typography";
 
 export interface EpubExportResult {
 	vaultPath: string;
@@ -730,16 +731,19 @@ interface ChapterNodes {
 	box: HTMLElement;
 }
 
-/** Split at every H1 — each gets its own file, so it starts on a fresh page on the device. */
-function splitChapters(root: HTMLElement, bookTitle: string): ChapterNodes[] {
+/**
+ * Split at every heading down to `level` (1 = H1 only) — each gets its own file, so it
+ * starts on a fresh page on the device.
+ */
+function splitChapters(root: HTMLElement, bookTitle: string, level: number): ChapterNodes[] {
 	const doc = root.ownerDocument;
 	const chapters: ChapterNodes[] = [];
 	let current: ChapterNodes | null = null;
 	for (const node of Array.from(root.childNodes)) {
-		const isH1 = node instanceof Element && node.localName === "h1";
-		if (isH1 || !current) {
-			if (!isH1 && node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) continue;
-			current = { title: isH1 ? node.textContent?.trim() || bookTitle : bookTitle, box: doc.createElement("div") };
+		const starts = node instanceof Element && /^h[1-6]$/.test(node.localName) && Number(node.localName[1]) <= level;
+		if (starts || !current) {
+			if (!starts && node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) continue;
+			current = { title: starts ? node.textContent?.trim() || bookTitle : bookTitle, box: doc.createElement("div") };
 			chapters.push(current);
 		}
 		current.box.appendChild(node);
@@ -782,17 +786,34 @@ function localDate(d: Date, language: string): string {
 	}
 }
 
+/** The book title a note gets unless the user enters another one. */
+export function noteTitle(app: App, file: TFile): string {
+	return frontmatterString(app.metadataCache.getFileCache(file)?.frontmatter?.title) ?? file.basename;
+}
+
+export async function noteOutline(app: App, file: TFile): Promise<OutlineHeading[]> {
+	return buildOutline(await app.vault.cachedRead(file), app.metadataCache.getFileCache(file)?.headings ?? []);
+}
+
+export interface EpubExportOptions {
+	/** Replaces the title from the note. */
+	title?: string;
+	writeExternal?: (folder: string, name: string, data: Uint8Array) => Promise<string>;
+}
+
 /** Render `file` and write `<epubExportFolder>/<title>.epub` (plus the external copy, if set). */
 export async function exportNoteToEpub(
 	app: App,
 	settings: BooxSyncSettings,
 	file: TFile,
-	writeExternal?: (folder: string, name: string, data: Uint8Array) => Promise<string>
+	{ title: customTitle, writeExternal }: EpubExportOptions = {}
 ): Promise<EpubExportResult> {
-	const raw = await app.vault.cachedRead(file);
+	let raw = await app.vault.cachedRead(file);
+	const excluded = settings.epubExcludedSections[file.path] ?? [];
+	if (excluded.length) raw = removeSections(raw, await noteOutline(app, file), excluded);
 	const markdown = raw.slice(getFrontMatterInfo(raw).contentStart);
 	const fm = app.metadataCache.getFileCache(file)?.frontmatter ?? {};
-	const title = frontmatterString(fm.title) ?? file.basename;
+	const title = customTitle ?? noteTitle(app, file);
 	const author = frontmatterString(fm.author) ?? frontmatterString(fm.authors);
 	const language = frontmatterString(fm.lang) ?? frontmatterString(fm.language) ?? currentLanguage();
 
@@ -820,7 +841,7 @@ export async function exportNoteToEpub(
 		await replaceEmbeds(stage, images);
 		replaceMath(stage);
 		replaceCallouts(stage, keep);
-		mapText(stage, keepNumbersTogether);
+		mapText(stage, (text) => keepUnitsTogether(keepNumbersTogether(text)));
 		if (settings.epubStackWideTables) stackWideTables(stage, keep);
 		replaceTasks(stage);
 		stage.querySelectorAll(".callout-title, .record-title, th").forEach(embolden);
@@ -828,7 +849,8 @@ export async function exportNoteToEpub(
 		assignHeadingIds(stage);
 		rewriteLinks(stage);
 		normalizeElements(stage, keep);
-		chapters = splitChapters(stage, title);
+		const levels = Array.from(stage.querySelectorAll("h1, h2, h3, h4, h5, h6")).map((h) => Number(h.localName[1]));
+		chapters = splitChapters(stage, title, settings.epubSectionPages ? mainLevel(levels) : 1);
 	} finally {
 		component.unload();
 		stage.remove();
@@ -844,7 +866,7 @@ export async function exportNoteToEpub(
 			if (text) toc.push({ title: text, href: `${hrefs[i]}#${h.id}`, level: Number(h.localName[1]) });
 		}
 		// After the contents list was read from them: it should keep ordinary spaces.
-		for (const el of Array.from(c.box.querySelectorAll("h1, h2, h3, h4, h5, h6, .callout-title, .record-title"))) {
+		for (const el of Array.from(c.box.querySelectorAll("h1, h2, h3, h4, h5, h6, .callout-title, .record-title, th, td"))) {
 			mapText(el, fixedSpaces);
 		}
 		return { href: hrefs[i], title: c.title, body: serializeChildren(c.box) };
@@ -853,6 +875,7 @@ export async function exportNoteToEpub(
 		epubChapters.push({ href: "chapter-1.xhtml", title, body: "<p></p>" });
 	}
 
+	const contents = listedHeadings(toc);
 	const now = new Date();
 	const data = await buildEpub({
 		title,
@@ -862,6 +885,8 @@ export async function exportNoteToEpub(
 		modified: now,
 		chapters: epubChapters,
 		toc,
+		// A single entry is no choice, and a page for it only costs a page turn.
+		contents: settings.epubToc && contents.length > 1 ? { heading: t("epub.contents"), entries: contents } : undefined,
 		resources: images.resources,
 		titlePageNote: localDate(now, language),
 	});
